@@ -4,6 +4,8 @@
 
 - [`LongLongHashtable`](#longlonghashtable) — `long` → `long`, open addressing with linear probing
 - [`LongLongLL2Hashtable`](#longlongll2hashtable) — the same contract, resized in the background by a `MigrationService`
+- [`LongLongSnapshotHashtable`](#longlongsnapshothashtable) — experimental: a `LongLongHashtable` another thread reads as of
+  a moment, while the owner goes on writing
 - [`IntLongHashtable`](#intlonghashtable) — `int` → `long`, a `LongLongHashtable` under `int` keys
 - [`LongObjectHashtable`](#longobjecthashtable) — `long` → object, the keys and the values in two arrays
 - [`IntObjectHashtable`](#intobjecthashtable) — `int` → object, the same with the keys in an `int[]`: 8 bytes a slot
@@ -89,7 +91,8 @@ outside, prevents that. It is one for all tables of the JVM:
 ```
 
 The default is `0`, which keeps the slot order — and the iteration order — the same from run to run
-(replay, snapshots); `seed()` of any table reports the seed in use, to reproduce a random one. Being a
+(replay, snapshots; not in [`LongLongSnapshotHashtable`](#longlongsnapshothashtable), where it also depends on when the
+snapshots are merged); `seed()` of any table reports the seed in use, to reproduce a random one. Being a
 constant for the JIT, seed `0` costs nothing; any other seed adds 1-3 instructions per operation — a
 fraction of a nanosecond, +5..15% in a benchmark of back-to-back operations.
 
@@ -293,6 +296,98 @@ worker a core of its own.
   interrupts do not end them
 - `-Dexchange.hashtable.verify=true` runs a full integrity check after every migration —
   for debugging migration corruption only, it is expensive
+
+---
+
+## LongLongSnapshotHashtable
+
+Experimental. A `LongLongHashtable` whose owner can freeze its state at any moment and go on writing, while another
+thread reads the frozen state — to write a snapshot of the process to disk in the background, say. Taking a snapshot
+copies nothing: the table stops changing its array, puts the changes into a second, small table — the delta — and
+merges them back after the reader has closed the snapshot.
+
+```java
+import exchange.core2.collections.hashtable.LongLongSnapshotHashtable;
+
+final LongLongSnapshotHashtable table = LongLongSnapshotHashtable.builder()
+        .expectedSize(1_000_000)
+        .expectedDeltaSize(100_000)   // keys changed during one snapshot without a resize of the delta
+        .build();
+
+final LongLongSnapshotHashtable.Snapshot snapshot = table.snapshot(sequence);
+executor.execute(() -> {
+    try (snapshot) {
+        snapshot.forEach(output::write);   // the state as of the sequence, whatever the owner does now
+    }
+});
+table.put(42L, 1L);         // the owner goes on at once
+
+table.mergeIfReleased();    // later, where a pause is acceptable: true once the reader has closed the snapshot
+```
+
+One snapshot at a time: `snapshot()` throws `IllegalStateException` while the previous one is open, and merges it
+first if it is closed and not merged yet. Any number of threads may read a snapshot, but it is closed once, after the
+last read of all of them — not by a `try (snapshot)` in each. A read that a `close()` overtakes throws
+`IllegalStateException`; `forEach` does that at its end, so what it handed out counts only if it returned normally.
+
+**Iteration order — with replay and replicas in mind.** `forEach`, the streams and `toString` follow the slots, and a
+merge puts the changed keys into the array in the order of the delta, not in the order of the operations. So the order
+depends on *when* the merge runs, and so does `capacity()` (a burst of keys added and removed within one snapshot never
+reaches the array). If `mergeIfReleased()` is polled, that moment is the timing of the reader thread: the same
+operations give the same entries, but another order from run to run and from replica to replica — with seed `0` too,
+unlike the other tables. Where the order matters (a state hash, snapshot files compared byte by byte), merge at points
+the operations define — at a given sequence, wait for the reader to close the snapshot, then merge — or do not depend
+on the order.
+
+**Cost**
+
+| Operation | Cost |
+|---|---|
+| any operation, no snapshot active | that of `LongLongHashtable` and a check for a snapshot |
+| `get`, `containsKey`, `getOrDefault`, `put`, `remove`... while one is active | a probe of the delta, then, for a key not in it, of the table |
+| a key changed for the first time during the snapshot | may double the delta on the calling thread: `expectedDeltaSize` prevents that, `ensureCapacity` does not |
+| `snapshot()` | O(1), or a merge, if the previous snapshot is closed and not merged |
+| `mergeIfReleased()` | a pause: a walk over the slots of the delta and a `put` or `remove` in the table per changed key; a rehash of the table if it has to grow; a `clear` of its array after a `clear()` during the snapshot |
+| `ensureCapacity` while a snapshot is active | the check of the argument; the rehash comes with the merge |
+
+**Measured** — `LongLongSnapshotHashtableJmh`; AWS m8azn.xlarge (AMD EPYC 9R05, Zen 5, 5 GHz; no isolated cores),
+JDK 27, 2 forks of 5 one-second iterations, random keys. Means, ns per operation:
+
+| | 10 000 entries | 1 000 000 entries |
+|---|---:|---:|
+| `get`, `LongLongHashtable` | 2.4 | 10.6 |
+| `get`, no snapshot active | 2.4 | 12.0 |
+| `get` during a snapshot, 1000 keys in the delta | 4.9 | 21.3 |
+| `get` during a snapshot, 100 000 keys in the delta | | 27.6 |
+| `put` of a present key, `LongLongHashtable` | 2.7 | 12.1 |
+| `put` of a present key, no snapshot active | 2.9 | 12.3 |
+| `put` during a snapshot, over the 1000 keys in the delta | 3.0 | 3.0 |
+| `snapshot()`, `close()` and a merge with no changes | 8.7 | 8.7 |
+
+The pause of one `mergeIfReleased()`, updated keys, no growth of the table (the maximum includes the timer ticks of
+cores that are not isolated):
+
+| Entries | Keys in the delta | p50 | p99 | max |
+|---:|---:|---:|---:|---:|
+| 10 000 | 1 | 40 ns | 60 ns | 5.3 µs |
+| 10 000 | 1000 | 9.9 µs | 13 µs | 32 µs |
+| 1 000 000 | 1 | 40 ns | 70 ns | 11 µs |
+| 1 000 000 | 1000 | 12 µs | 17 µs | 28 µs |
+| 1 000 000 | 100 000 | 1.6 ms | 2.0 ms | 2.6 ms |
+
+Spread over the writes, with 1 000 000 entries and a snapshot and a merge every 100 000 writes (`writePeriodicMerge`):
+1000 different keys in turn — 3.2 ns per write against 2.5 without snapshots; 100 000 different keys, each changed once
+per snapshot — 23 ns against 3.7.
+
+**Notes**
+- same key/value rules, `missingValue`, hash seed, `maxCapacity` / `fixedCapacity` / `maxLoad` as `LongLongHashtable`;
+  the limits are of the entries the owner sees, the delta is not a part of them
+- the delta takes 17 bytes a slot. It is kept for the next snapshot; one left too large by a burst is replaced after
+  8 merges in a row that used less than 1/16 of it, but never by one smaller than `expectedDeltaSize` asks for
+- a snapshot that is never closed — a task dropped by `shutdownNow()` — keeps the delta growing
+- an allocation that fails, in a `put` or in a merge, changes nothing: the table goes on, and the next merge tries again
+- for records of several fields, with several snapshots at once and no merge, but with copies of the shards written to:
+  [`LongSnapshotRecordTable`](records.md#longsnapshotrecordtable)
 
 ---
 

@@ -77,6 +77,8 @@ public abstract class LongLongHashtableAbstractTest {
         } else if (table instanceof LongLongLL2Hashtable t) {
             t.finishMigration();
             t.integrityCheck();
+        } else if (table instanceof LongLongSnapshotHashtable t) {
+            t.integrityCheck();
         }
     }
 
@@ -1080,14 +1082,24 @@ public abstract class LongLongHashtableAbstractTest {
         checkIntegrity(hashtable);
     }
 
-    /** cluster: occupied slots in a row (the table array is read directly) */
-    private static int longestCluster(ILongLongHashtable table) throws Exception {
+    /** Leaves the table with all its entries in one array, before the array is read directly. */
+    protected void settle(ILongLongHashtable table) throws Exception {
         if (table instanceof LongLongLL2Hashtable t) {
-            t.close(); // one array
+            t.close();
         }
-        final java.lang.reflect.Field field = table.getClass().getDeclaredField("data");
-        field.setAccessible(true);
-        final long[] data = (long[]) field.get(table);
+    }
+
+    /** cluster: occupied slots in a row (the table array is read directly) */
+    private int longestCluster(ILongLongHashtable table) throws Exception {
+        settle(table);
+        final long[] data;
+        if (table instanceof LongLongSnapshotHashtable t) {
+            data = t.baseDataArray();
+        } else {
+            final java.lang.reflect.Field field = table.getClass().getDeclaredField("data");
+            field.setAccessible(true);
+            data = (long[]) field.get(table);
+        }
         int longest = 0;
         int run = 0;
         for (int i = 0; i < 2 * data.length; i += 2) { // twice around: a cluster may wrap
