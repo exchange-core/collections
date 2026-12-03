@@ -59,7 +59,7 @@ import java.util.stream.Collectors;
  *     {@code ll2-many-tables}, {@code ll2-big-allocation}, {@code hashtable-collide}, {@code art-fill} and
  *     {@code object-tables} run only when named</li>
  *     <li>{@code -Dsamples.art.label} - name of the ART series in {@code art-fill} (default "art"), to put the samples
- *     of two builds of collections-core side by side</li>
+ *     of two builds of collections side by side</li>
  *     <li>{@code -Dsamples.warmup.ms} - warm-up limit per service-time series (default 3000); it ends earlier,
  *     once the JIT has been quiet for 300ms</li>
  *     <li>{@code -Daffinity.reserved} - hex mask of CPUs for the pinned threads (default: the kernel's isolated CPUs),

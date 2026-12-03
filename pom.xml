@@ -8,7 +8,9 @@
     <packaging>pom</packaging>
 
     <modules>
-        <module>collections-core</module>
+        <module>collections</module>
+        <!-- the old name of collections, published once with 0.9.0 - to be removed after it -->
+        <module>collections-core-relocation</module>
         <module>collections-affinity</module>
         <module>collections-orderbook</module>
         <module>collections-ledger</module>
@@ -199,10 +201,12 @@
         <maven.gpg.plugin.version>3.2.8</maven.gpg.plugin.version>
         <japicmp.plugin.version>0.23.1</japicmp.plugin.version>
         <!-- the last release of the published modules: api-check compares them with it. A module released
-             apart from the others has a baseline of its own: collections-core 0.8.1, collections-affinity 0.7.0 -->
+             apart from the others has a baseline of its own: collections 0.8.1, collections-affinity 0.7.0 -->
         <api.baseline.version>0.8.0</api.baseline.version>
+        <!-- the name of the module in that release: another one only for a module renamed since -->
+        <api.baseline.artifactId>${project.artifactId}</api.baseline.artifactId>
         <!-- the modules a release publishes, given to release:perform: empty - all of them; a list -
-             -Drelease.modules="-pl collections-core -am", the parent pom comes with -am. The versions of all
+             -Drelease.modules="-pl collections -am", the parent pom comes with -am. The versions of all
              modules move together in git, a module not published keeps its last release -->
         <release.modules />
         <maven.deploy.plugin.version>3.1.4</maven.deploy.plugin.version>
@@ -231,7 +235,7 @@
             <!-- own modules -->
             <dependency>
                 <groupId>${project.groupId}</groupId>
-                <artifactId>collections-core</artifactId>
+                <artifactId>collections</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -432,7 +436,7 @@
         <!--
             Published artifacts target an older, widely deployed JDK than the one we develop
             against. The compiler's release option is a hard check against that JDK's API, so a
-            newer API sneaking into collections-core or collections-orderbook fails the RELEASE
+            newer API sneaking into collections or collections-orderbook fails the RELEASE
             build loudly - it can never end up in a jar that then refuses to load on the
             consumer's JVM.
 
@@ -440,7 +444,7 @@
                 mvn -DperformRelease=true clean verify
 
             The level is 21, an LTS. The floor would be 17, set by agrona 2.x (Java 17 class files) in
-            collections-orderbook - collections-core has no compile-scope dependencies at all and would go
+            collections-orderbook - collections has no compile-scope dependencies at all and would go
             as low as 9 (java.lang.ref.Cleaner, Thread.onSpinWait) - but 17 is not targeted.
         -->
         <profile>
@@ -510,7 +514,7 @@
                             <oldVersion>
                                 <dependency>
                                     <groupId>${project.groupId}</groupId>
-                                    <artifactId>${project.artifactId}</artifactId>
+                                    <artifactId>${api.baseline.artifactId}</artifactId>
                                     <version>${api.baseline.version}</version>
                                     <type>jar</type>
                                 </dependency>

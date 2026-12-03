@@ -8,14 +8,16 @@
         <version>0.9.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>collections-core</artifactId>
+    <artifactId>collections</artifactId>
     <name>${project.groupId}:${project.artifactId}</name>
     <description>High performance primitive Java collections - no runtime dependencies</description>
 
     <properties>
         <maven.compiler.release>${published.compiler.release}</maven.compiler.release>
-        <!-- api-check: this module's last release, 0.8.1 was collections-core alone -->
+        <!-- api-check: this module's last release, 0.8.1 was this module alone, under its old name
+             collections-core. Without the name there is no old version to find and the check is skipped -->
         <api.baseline.version>0.8.1</api.baseline.version>
+        <api.baseline.artifactId>collections-core</api.baseline.artifactId>
     </properties>
 
     <dependencies>

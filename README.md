@@ -19,6 +19,8 @@ Java 21+, Maven:
 </dependency>
 ```
 
+From 0.9.0 (not released yet) the artifact is `exchange.core2:collections`, the packages stay the same.
+
 ```java
 import exchange.core2.collections.art.LongAdaptiveRadixTreeMap;
 
@@ -41,7 +43,7 @@ The other structures are in the [catalog](#collections), the map above in [ART](
 
 | Module                  | Release | Java | Contents                                                      | Docs |
 |-------------------------|---------|------|---------------------------------------------------------------|------|
-| `collections-core`      | 0.8.1   | 21+  | Adaptive Radix Tree, hashtables (long-long, int-long, long-object, int-object, UUID-object, tuples, snapshots), record store, queues (indexed FIFO, events, reorder window), price ladder, time windows and series, objects pool | [Collections](#collections) |
+| `collections`           | 0.8.1 as `collections-core` | 21+  | Adaptive Radix Tree, hashtables (long-long, int-long, long-object, int-object, UUID-object, tuples, snapshots), record store, queues (indexed FIFO, events, reorder window), price ladder, time windows and series, objects pool | [Collections](#collections) |
 | `collections-orderbook` | 0.8.0   | 21+  | Order book implementation built on top of the core collections | [Order book](docs/orderbook.md) |
 | `collections-ledger`    | 0.8.0   | 21+  | Balances (available, reserved) with checked postings and batches | [Balances](docs/ledger.md) |
 | `collections-affinity`  | 0.7.0   | 22+  | Pinning threads to CPU cores, NUMA topology and memory placement checks, no dependencies | [Thread affinity](docs/affinity.md) |
@@ -58,7 +60,7 @@ The other structures are in the [catalog](#collections), the map above in [ART](
 
 ### Installation
 
-`collections-core` as in the [quick start](#quick-start). The order book:
+The collections as in the [quick start](#quick-start). The order book:
 
 ```xml
 <dependency>

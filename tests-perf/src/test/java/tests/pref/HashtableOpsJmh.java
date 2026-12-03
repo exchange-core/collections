@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Average time of the single-key operations on a pre-sized table that does not resize: hits and misses, from an
- * L1/L2-resident table to one in DRAM. For A/B runs of collections-core builds (same benchmark, different jar):
+ * L1/L2-resident table to one in DRAM. For A/B runs of collections builds (same benchmark, different jar):
  * <pre>
  * java -cp test-classes:lib/* org.openjdk.jmh.Main HashtableOpsJmh -rf json -rff out.json
  * </pre>

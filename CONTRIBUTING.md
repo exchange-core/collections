@@ -48,10 +48,22 @@ tests all of them, `release:perform` deploys the ones named in `release.modules`
 with the parent pom:
 
 ```bash
-mvn release:prepare -DreleaseVersion=0.8.1 -DdevelopmentVersion=0.9.0-SNAPSHOT
-mvn release:perform -Drelease.modules="-pl collections-core -am"
+mvn release:prepare -DreleaseVersion=0.9.1 -DdevelopmentVersion=0.10.0-SNAPSHOT
+mvn release:perform -Drelease.modules="-pl collections -am"
 ```
 
 After it, the `api.baseline.version` of each published module is the new release.
+
+0.9.0 is the release that renames `collections-core` to `collections`. It has to publish
+`collections-orderbook` and `collections-ledger` too - their 0.8.0 depend on the old name - and
+`collections-core-relocation`, the POM that sends the old name to the new one:
+
+```bash
+mvn release:prepare -DreleaseVersion=0.9.0 -DdevelopmentVersion=0.10.0-SNAPSHOT
+mvn release:perform -Drelease.modules="-pl collections,collections-core-relocation,collections-orderbook,collections-ledger -am"
+```
+
+After 0.9.0 the module `collections-core-relocation` and the `api.baseline.artifactId` of `collections` are
+to be removed.
 
 The javadoc is strict: a broken reference or bad HTML fails the build.

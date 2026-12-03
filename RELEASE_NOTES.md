@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **`collections-core` is `exchange.core2:collections` again**, the name it had up to 0.5.1. Only the dependency
+  changes: the packages, the classes and the module name `exchange.core2.collections` are the same.
+
+  ```xml
+  <!-- 0.6.0 - 0.8.1 -->
+  <dependency>
+      <groupId>exchange.core2</groupId>
+      <artifactId>collections-core</artifactId>
+      <version>0.8.1</version>
+  </dependency>
+
+  <!-- 0.9.0 -->
+  <dependency>
+      <groupId>exchange.core2</groupId>
+      <artifactId>collections</artifactId>
+      <version>0.9.0</version>
+  </dependency>
+  ```
+
+  `collections-core` 0.6.0 - 0.8.1 stay on Maven Central. `collections-core` 0.9.0 is its last version: a POM
+  without a jar that relocates to `collections` 0.9.0.
+- **Update `collections-orderbook` and `collections-ledger` together with `collections`.** Their 0.8.0 depend on
+  `collections-core` 0.8.0: next to `collections` 0.9.0 the same classes are on the class path twice, and Maven
+  does not see a conflict.
+- **Coming from `collections` 0.5.1**, 0.9.0 is not a drop-in update. It needs Java 21 instead of 8, and
+  `LongAdaptiveRadixTreeMap` orders its keys as signed: negative keys come before the positive ones, not after
+  them. `getHigherValue` / `getLowerValue` are `higherValue` / `lowerValue`, `getOrInsert` is `computeIfAbsent`,
+  `size(limit)` is `Math.min(size(), limit)`. The details are in [0.6.0](#060) and
+  [0.8.0](#080-2026-11-24).
+
 ## 0.8.1 (2026-11-26)
 
 `collections-core` alone: `collections-orderbook` and `collections-ledger` have no changes and stay at 0.8.0,

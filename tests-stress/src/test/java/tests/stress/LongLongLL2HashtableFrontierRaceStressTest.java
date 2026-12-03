@@ -19,7 +19,7 @@ import static org.junit.Assert.assertEquals;
 
 /**
  * The migration frontier race with real threads, no emulation (the deterministic version is
- * LongLongLL2HashtableFrontierRaceTest in collections-core): the application inserts keys whose home is migrated
+ * LongLongLL2HashtableFrontierRaceTest in collections): the application inserts keys whose home is migrated
  * straight into the new array, and a cluster growing across the frontier reaches slots the migrator is writing
  * at the same time.
  * <ul>
