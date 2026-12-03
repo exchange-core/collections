@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.9.0 (2026-12-02)
+
+A new name: `collections-core` is `collections`. `collections-orderbook` and `collections-ledger` come with it,
+depending on the new name. No changes in the code since 0.8.1 (0.8.0 for the other two).
+`collections-affinity` has no changes and stays at 0.7.0.
+
 ### Breaking changes
 
 - **`collections-core` is `exchange.core2:collections` again**, the name it had up to 0.5.1. Only the dependency
