@@ -27,7 +27,7 @@
     <dependencies>
         <dependency>
             <groupId>${project.groupId}</groupId>
-            <artifactId>collections-core</artifactId>
+            <artifactId>collections</artifactId>
         </dependency>
         <dependency>
             <groupId>${project.groupId}</groupId>

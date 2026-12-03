@@ -39,7 +39,7 @@ import java.util.concurrent.TimeUnit;
  * Average time of the {@link LongAdaptiveRadixTreeMap} operations against {@code TreeMap} and fastutil's
  * {@code Long2ObjectRBTreeMap} (primitive keys - no boxing, a fairer tree to compare with), on the key sets of
  * {@link ArtKeyProfiles}. On a {@code book} profile the asks and the bids are two maps, as in an order book; the
- * keys looked up are sampled from the distribution - most near the mid. For A/B runs of collections-core builds:
+ * keys looked up are sampled from the distribution - most near the mid. For A/B runs of collections builds:
  * <pre>
  * java -cp test-classes:lib/* org.openjdk.jmh.Main ArtOpsJmh -rf json -rff out.json
  * java -cp test-classes:lib/* org.openjdk.jmh.Main ArtOpsJmh -p impl=ART -p keys=book-1k,book-20k -f 1
