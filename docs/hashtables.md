@@ -624,6 +624,82 @@ operation, 10k / 1M / 10M keys, the machine and the runs of `LongObjectHashtable
 
 ---
 
+## UuidObjectSnapshotHashtable
+
+Experimental. Single-writer `UUID` → mutable object hashtable with non-blocking, multi-version point-in-time snapshots
+and no merge pause. Built on the same flat layout as [`UuidObjectHashtable`](#uuidobjecthashtable) (keys of two longs
+and an `Object[]` of values), with page-level copy-on-write on the table arrays and copy-on-edit on the mutable
+values.
+
+```java
+import exchange.core2.collections.hashtable.SnapshotValues;
+import exchange.core2.collections.hashtable.UuidObjectSnapshotHashtable;
+
+// GC mode (no retired queue): pass a UnaryOperator<V> copier
+final var profiles = UuidObjectSnapshotHashtable.builder(UserProfile::deepCopy)
+        .expectedSize(1_000_000)
+        .pageSize(32)                         // 16, 32 (default), or 64 slots per COW page
+        .build();
+
+// Pool mode (explicit, no reflection): pass SnapshotValues<V> or call .releaser(...)
+final var pooled = UuidObjectSnapshotHashtable.builder(profilePool)
+        .expectedSize(1_000_000)
+        .build();
+
+profiles.putIfAbsent(hi, lo, profile);        // inserts if absent; existing return value is read-only
+final var readOnly = profiles.get(hi, lo);    // read-only: never mutate
+final var writable = profiles.edit(hi, lo);   // copies once per key per snapshot; valid only until next snapshot()
+writable.addBalance(100);
+
+final var snap = profiles.snapshot(sequence); // never refuses, never waits; several snapshots may be open at once
+executor.execute(() -> {
+    try (snap) {
+        snap.forEach((h, l, p) -> out.write(h, l, p));
+    }
+});
+
+profiles.delete(hi, lo);                      // fast removal: never copies, disposes when safe
+final var taken = profiles.remove(hi, lo);    // slow removal: returns a detached copy if an open snapshot sees it
+pooled.reclaim(64);                           // pool mode only: releases up to 64 retired values safely
+```
+
+**Ownership rules**
+- `get`, `getOrDefault`, and `putIfAbsent` (when the key is already present) return a **read-only** reference. Never
+  mutate it — not even before calling `set(key, sameInstance)`, because setting the exact instance already stored under
+  the key is a no-op and would silently corrupt open snapshots.
+- `edit` and `editOrCreate` return a writable instance that may be mutated **only until the next `snapshot()`**. After
+  taking a new snapshot, call `edit` again before mutating. Repeated `edit` calls on the same key before the next
+  snapshot return the same instance without copying again.
+- `set` and `putIfAbsent` (when absent) transfer ownership of the supplied object to the table. `delete` removes
+  without copying and disposes of the value once no open snapshot can see it; `remove` transfers a writable copy (or
+  the instance itself if no open snapshot sees it) back to the caller.
+- **Verification mode (for tests):** `.verifyWith(UserProfile::stateHash)` hashes every value at `snapshot()` and
+  validates it on `snap.forEach` / `snap.get`, throwing `IllegalStateException` with the offending UUID key if a value
+  was mutated without calling `edit` (or after a subsequent `snapshot()`).
+
+**How it works and costs**
+- **Pages:** slots are grouped into pages of 16, 32 or 64. Before the first write to a page after a snapshot, the
+  owner publishes a copy of that page's keys and references into the newest snapshot's page directory. Readers read live
+  arrays directly when a page has not been saved and re-check the page directory after an acquire fence; `snapshot.get`,
+  `containsKey` and `forEach` never block the owner and never return torn state.
+- **Multiple snapshots and order:** `snapshot(sequence)` allocates a page directory (one reference per page) and never
+  refuses or waits. Iteration order is always the slot order of the live table at the moment of the snapshot — it
+  depends solely on owner operations and never on reader speed (safe for deterministic replay and replicas).
+- **Closing and memory:** `snap.close()` is idempotent, must be called once after the last read of all reader threads,
+  and immediately clears the snapshot's internal references so holding a closed `Snapshot` does not retain table arrays
+  or saved pages. A read overtaken by `close()` throws `IllegalStateException`; in `forEach`, entries handed to the
+  consumer count only if `forEach` returns normally. Dropped snapshots count as ended once garbage-collected.
+- **Pool mode:** configured explicitly via `builder(SnapshotValues)` or `.releaser(Consumer)` (no reflection,
+  Native-Image safe). Retired objects live in a zero-wrapper ring buffer and are released in bounded chunks via
+  `reclaim(max)`. Values unseen by any open snapshot (for example after a newer snapshot closes while an older one
+  stays open) are mutated in place without copying and released directly without retiring.
+- **Failure safety:** an `OutOfMemoryError` or an exception from `copier` leaves the table unchanged; `clear()`
+  finishes clearing the table completely before invoking `releaser`.
+- **Benchmarks:** `UuidObjectSnapshotHashtableJmh` compares `UuidObjectHashtable` and `UuidObjectSnapshotHashtable`
+  across page sizes 16, 32 and 64, including a background reader thread (`editWithReader`).
+
+---
+
 ## Load factors
 
 `LongObjectHashtable`, `IntObjectHashtable` and `UuidObjectHashtable` grow at one of two loads: a small table,
