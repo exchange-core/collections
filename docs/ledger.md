@@ -2,6 +2,11 @@
 
 [exchange collections](../README.md) › Balances
 
+- [BalanceTable](#balancetable) stores balances under compound keys and applies batches across accounts.
+- [AccountBalances](#accountbalances) keeps the open currencies of one account together.
+
+## BalanceTable
+
 `collections-ledger` contains `BalanceTable`: balances — an available and a reserved amount — under keys of a
 fixed number of longs, (account, currency) or (user UUID, token, subaccount), in a [`LongTupleHashtable`](records.md#longtuplehashtable). Neither
 amount ever goes below 0 and no sum overflows: an operation checks before it writes and returns a status — a
@@ -64,3 +69,51 @@ changed. New balances may resize the table — the references taken before are s
 - keys of 1 to 4 longs have methods of their own, any length goes through a `long[]`
 - a balance takes a slot of `8 * (3 + keyLongs)` bytes; the table grows as `LongTupleHashtable` does
 - not thread-safe
+
+## AccountBalances
+
+Use `AccountBalances` when several operations or a portfolio walk follow one account lookup. A
+[`UuidObjectHashtable`](hashtables.md#uuidobjecthashtable) can map each UUID to its account balances.
+
+```java
+import exchange.core2.collections.hashtable.UuidObjectHashtable;
+import exchange.core2.collections.ledger.AccountBalances;
+import exchange.core2.collections.ledger.BalanceTable;
+
+final long usd = 840, eur = 978, jpy = 392;
+final var accounts = new UuidObjectHashtable<AccountBalances>(100_000);
+final var account = accounts.computeIfAbsent(uuidHi, uuidLo,
+        (hi, lo) -> new AccountBalances(4));
+
+account.openCurrency(usd);
+account.openCurrency(eur);
+account.openCurrency(jpy);
+account.deposit(usd, 10_000);
+
+final var exchange = account.newBatch(2);
+exchange.add(usd, -1_000, 0).add(eur, 900, 0);
+int status = account.apply(exchange);
+if (status != BalanceTable.OK) {
+    throw new IllegalStateException(BalanceTable.statusName(status));
+}
+exchange.clear();
+
+account.forEachBalance(portfolioConsumer);  // USD, EUR and the still-open zero JPY balance
+account.closeCurrency(jpy);                 // OK
+```
+
+Each open currency occupies three adjacent longs (currency ID, available, reserved), with 24 bytes per
+allocated currency slot plus array and object overhead. Currency IDs are caller-defined longs. Lookup
+within the account is O(open currencies) and a complete walk reads the array sequentially in opening order.
+The walk includes open currencies with zero balances. `available` and `reserved` return zero for a missing
+currency, and `containsCurrency` distinguishes absence from an open zero balance.
+
+`openCurrency` returns false for an existing currency. `closeCurrency` returns `NOT_ZERO` if either
+amount is nonzero and `NO_BALANCE` for an absent currency. Closing a zero balance compacts the array
+and retains its capacity. `new AccountBalances(n)` reserves room for `n` currencies and grows on demand.
+`fixedCapacity(n)` sets an exact limit and rejects an open beyond it with `IllegalStateException`.
+
+Postings use the same statuses and checked arithmetic as `BalanceTable`. Open the currency before a
+credit in a single posting or a batch. A batch can contain repeated currencies, applies in order and
+rolls back earlier postings on the first refusal. Reuse the batch to avoid allocating on each application.
+The collection is single-threaded.
