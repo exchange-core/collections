@@ -4,6 +4,12 @@
 
 ### Added
 
+- **`LongAdaptiveRadixTreeSnapshotMap`** (`collections`), experimental: a sorted `long` → mutable object Adaptive
+  Radix Tree with O(1), non-blocking, multi-version point-in-time snapshots and zero merge pause. Uses bottom-up path
+  copying over the ART nodes with automatic bounded node reclamation back to `ObjectsPool`, copy-on-edit for mutable
+  values (explicit GC or pool mode via `SnapshotValues`, matching `UuidObjectSnapshotHashtable`), signed key order for
+  snapshot reads and cursors (`SnapshotCursor`), re-seeking live `forEach*` and `Cursor`, and a `verifyWith` test mode:
+  see [the docs](docs/art.md#longadaptiveradixtreesnapshotmap).
 - **`LongLongSnapshotHashtable`** (`collections`), experimental: a `LongLongHashtable` that another thread can read as
   of a moment while the owner goes on writing. `snapshot()` copies nothing; the changes made during the snapshot go
   into a delta, and `mergeIfReleased()` puts them into the table after the reader has closed the snapshot. That merge

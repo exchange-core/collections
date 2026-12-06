@@ -201,6 +201,122 @@ final class ArtLeaf<V> extends ArtNode<V> {
     }
 
     @Override
+    Object findForEdit(final long key, final int level, final int newestOpen,
+                       final LongAdaptiveRadixTreeSnapshotMap<V> map) {
+        if (key != this.key) {
+            return null;
+        }
+        if (this.epoch > newestOpen) {
+            return value;
+        }
+        map.editFoundValue = value;
+        map.editFoundNodeEpoch = this.epoch;
+        map.editFoundSlotOwn = true;
+        return NEEDS_COW;
+    }
+
+    @Override
+    ArtNode<V> cowSet(final long key, final int level, final V value, final LongAdaptiveRadixTreeSnapshotMap<V> map) {
+        if (key == this.key) {
+            if (this.value == value) {
+                map.setNoOp = true;
+                return null;
+            }
+            final boolean owned = map.canMutateInPlace(this);
+            map.previousValue = this.value;
+            map.previousValueOwned = owned;
+            if (owned) {
+                this.value = value;
+                return null;
+            }
+            final ArtLeaf<V> copy = map.takeLeaf(this.key, value, map.epoch);
+            map.retireNode(this);
+            return copy;
+        }
+        final int newLevel = (63 - Long.numberOfLeadingZeros(key ^ this.key)) & 0xF8;
+        final ArtNode4<V> node = map.takeNode4();
+        if (newLevel == 0) {
+            final boolean owned = map.canMutateInPlace(this);
+            node.cowInitTwoKeysLevel0(this.key, this.value, owned, key, value, map.epoch);
+            if (owned) {
+                recycleSingle();
+            } else {
+                map.retireNode(this);
+            }
+            map.rememberPut(node);
+        } else {
+            node.initTwoKeys(this.key, this, key, map.takeLeaf(key, value, map.epoch), newLevel);
+            node.epoch = map.epoch;
+            node.own = 0;
+        }
+        return node;
+    }
+
+    @Override
+    ArtNode<V> cowReplaceValue(final long key, final int level, final V newValue,
+                               final LongAdaptiveRadixTreeSnapshotMap<V> map) {
+        if (key != this.key) {
+            throw new IllegalStateException("cowReplaceValue: missing key in ArtLeaf");
+        }
+        if (map.canMutateInPlace(this)) {
+            this.value = newValue;
+            return null;
+        }
+        final ArtLeaf<V> copy = map.takeLeaf(this.key, newValue, map.epoch);
+        map.retireNode(this);
+        return copy;
+    }
+
+    @Override
+    ArtNode<V> cowRemove(final long key, final int level, final LongAdaptiveRadixTreeSnapshotMap<V> map) {
+        if (key != this.key) {
+            return this;
+        }
+        final boolean owned = map.canMutateInPlace(this);
+        map.previousValue = this.value;
+        map.previousValueOwned = owned;
+        if (owned) {
+            recycleSingle();
+        } else {
+            map.retireNode(this);
+        }
+        return null;
+    }
+
+    @Override
+    void cowClear(final int newestOpen, final LongAdaptiveRadixTreeSnapshotMap<V> map,
+                  final ArrayList<V> immediateRelease) {
+        if (this.epoch > newestOpen) {
+            if (immediateRelease != null) {
+                immediateRelease.add(this.value);
+            }
+            recycleSingle();
+        } else {
+            map.retireValueForClear(this.value, newestOpen);
+            map.retireNodeForClear(this, newestOpen);
+        }
+    }
+
+    @Override
+    void recycleSingle() {
+        value = null;
+        epoch = 0;
+        objectsPool.put(ObjectsPool.ART_LEAF, this);
+    }
+
+    @Override
+    void resetEpochs() {
+        epoch = 0;
+    }
+
+    @Override
+    void validateSnapshotState(final int maxEpoch) {
+        if (epoch < 0 || epoch > maxEpoch) {
+            throw new IllegalStateException("leaf epoch out of range: " + epoch + " > " + maxEpoch);
+        }
+    }
+
+    @Override
     public String toString() {
         return "ArtLeaf{key=" + key + '}';
     }

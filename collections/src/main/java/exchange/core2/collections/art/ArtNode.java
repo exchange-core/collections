@@ -18,6 +18,7 @@ package exchange.core2.collections.art;
 
 import exchange.core2.collections.objpool.ObjectsPool;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -26,7 +27,20 @@ import java.util.Map;
  * interface: a call on a node whose class the JIT can not predict (most of them - five classes meet at every
  * level) goes through the vtable, one indexed load, where an interface call searches the itable of the class.
  */
-abstract class ArtNode<V> {
+sealed abstract class ArtNode<V> permits ArtLeaf, ArtNode4, ArtNode16, ArtNode48, ArtNode256 {
+
+    /**
+     * Sentinel returned by {@link #findForEdit} when the key is present, but its value is still visible to an
+     * open snapshot (or its node may be frozen) and requires the copy-on-write slow path.
+     */
+    static final Object NEEDS_COW = new Object();
+
+    /**
+     * Snapshot epoch at which this node was created or copied. Stays {@code 0} in plain
+     * {@link LongAdaptiveRadixTreeMap}; in {@link LongAdaptiveRadixTreeSnapshotMap}, a node is owned by the writer iff
+     * {@code epoch > newestOpen}.
+     */
+    int epoch;
 
     public abstract V getValue(long key, int level);
 
@@ -157,4 +171,65 @@ abstract class ArtNode<V> {
     void append(int keyByte, Object child) {
         throw new UnsupportedOperationException();
     }
+
+    /* ------------------------- Copy-on-write snapshot support ------------------------- */
+
+    /**
+     * Fast read-only probe for {@link LongAdaptiveRadixTreeSnapshotMap#edit} and {@code remove}: returns {@code null}
+     * if the key is absent, the writable value directly if the node and slot are already owned past {@code newestOpen},
+     * or {@link #NEEDS_COW} (populating {@code map.editFoundValue / editFoundNodeEpoch / editFoundSlotOwn}) if the key
+     * is present and requires the slow copy-on-write check.
+     */
+    abstract Object findForEdit(long key, int level, int newestOpen, LongAdaptiveRadixTreeSnapshotMap<V> map);
+
+    /**
+     * Copy-on-write set: installs {@code value} at internal {@code key}, leaving any frozen node untouched.
+     *
+     * @return the replacement node (copied, branched, grown, or leaf-to-Node4), or {@code null} if this node stays
+     */
+    abstract ArtNode<V> cowSet(long key, int level, V value, LongAdaptiveRadixTreeSnapshotMap<V> map);
+
+    /**
+     * Copy-on-write replacement of an existing key's value (used by {@code edit} after copying the value).
+     *
+     * @return the replacement node (copied), or {@code null} if this node stays
+     */
+    abstract ArtNode<V> cowReplaceValue(long key, int level, V newValue, LongAdaptiveRadixTreeSnapshotMap<V> map);
+
+    /**
+     * Copy-on-write remove: removes internal {@code key} without mutating any frozen node.
+     *
+     * @return this node if unchanged, the replacement node (copied, shrunk, or collapsed), or {@code null} if empty
+     */
+    abstract ArtNode<V> cowRemove(long key, int level, LongAdaptiveRadixTreeSnapshotMap<V> map);
+
+    /**
+     * Walks this live subtree during {@code clear()}: recycles owned nodes immediately, retires frozen nodes, collects
+     * owned values for post-clear release, and retires frozen values.
+     */
+    abstract void cowClear(int newestOpen, LongAdaptiveRadixTreeSnapshotMap<V> map, ArrayList<V> immediateRelease);
+
+    /**
+     * Clears only this node (never recursing into children) and returns it to its {@link ObjectsPool}. Used when
+     * reclaiming a retired node whose children are still shared with other versions or retired separately.
+     */
+    abstract void recycleSingle();
+
+    /**
+     * Resets {@link #epoch} and value-ownership bits across this subtree when rebasing epochs with no open snapshots.
+     */
+    abstract void resetEpochs();
+
+    /**
+     * Marks all currently occupied value slots at level 0 as owned (used after bulk-building into an empty snapshot
+     * map).
+     */
+    void markAllValuesOwned() {
+        // default no-op for leaves and non-level-0 nodes
+    }
+
+    /**
+     * Validates snapshot-specific invariants (epoch bounds, no own bits on empty slots) across this subtree.
+     */
+    abstract void validateSnapshotState(int maxEpoch);
 }

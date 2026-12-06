@@ -109,6 +109,7 @@ mvn clean install
 | Class | Use for | Type | Keys → values | Since |
 |---|---|---|---|---|
 | [`LongAdaptiveRadixTreeMap`](docs/art.md#longadaptiveradixtreemap) | a sorted map: price levels, stop orders, top-N walks | Adaptive Radix Tree (ART) | `long` → object | 0.5.0 |
+| [`LongAdaptiveRadixTreeSnapshotMap`](docs/art.md#longadaptiveradixtreesnapshotmap) (experimental) | sorted `long` → mutable object map with O(1) multi-version snapshots read concurrently in key order | copy-on-write ART with pooled nodes | `long` → mutable object | Unreleased |
 | [`LongLongHashtable`](docs/hashtables.md#longlonghashtable) | `long` → `long` lookups: ids, handles, counters | open-addressing hashtable | `long` → `long` | 0.6.0 |
 | [`LongLongLL2Hashtable`](docs/hashtables.md#longlongll2hashtable) | the same, where a large table must grow without pausing the thread (below 8200 entries, by default, it resizes synchronously) | hashtable, async resizing | `long` → `long` | 0.6.0 |
 | [`LongLongSnapshotHashtable`](docs/hashtables.md#longlongsnapshothashtable) (experimental) | `long` → `long` lookups in a table that another thread serializes as of a moment while the owner goes on | `LongLongHashtable` and a delta, merged after the snapshot | `long` → `long` | Unreleased |
@@ -130,7 +131,7 @@ mvn clean install
 
 ## Documentation
 
-- [Adaptive Radix Tree](docs/art.md) — `LongAdaptiveRadixTreeMap`, `ObjectsPool`
+- [Adaptive Radix Tree](docs/art.md) — `LongAdaptiveRadixTreeMap`, `LongAdaptiveRadixTreeSnapshotMap`, `ObjectsPool`
 - [Hashtables](docs/hashtables.md) — `LongLongHashtable`, `LongLongLL2Hashtable` and its `MigrationService`,
   `LongLongSnapshotHashtable`, `IntLongHashtable`, `LongObjectHashtable`, `IntObjectHashtable`, `UuidObjectHashtable`
 - [Records](docs/records.md) — `RecordStore`, `LongRecordTable`, `LongTupleHashtable`, `LongSnapshotRecordTable`
