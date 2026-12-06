@@ -11,12 +11,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.SplittableRandom;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -98,10 +103,7 @@ public class LongLongSnapshotHashtableTest extends LongLongHashtableAbstractTest
         assertTrue(snap.containsKey(HashingUtils.SEED));
         assertFalse(snap.containsKey(999L));
 
-        // Second snapshot while first is open must fail
-        assertThrows(IllegalStateException.class, table::snapshot);
-        assertThrows(IllegalStateException.class, () -> table.snapshot(43L));
-        assertFalse(table.mergeIfReleased());
+        assertFalse(table.mergeIfReleased()); // still open
         assertEquals(16, table.deltaCapacity()); // the smallest one, allocated with the table
         assertEquals(0L, table.deltaSize());
 
@@ -711,6 +713,238 @@ public class LongLongSnapshotHashtableTest extends LongLongHashtableAbstractTest
         table.integrityCheck();
     }
 
+    /** The new key is a change made after the snapshot, also where the table was in single-table mode before. */
+    @Test
+    public void computeIfAbsent_mapping_function_may_take_a_snapshot() {
+        for (long key : new long[]{4200L, HashingUtils.SEED}) {
+            for (int size = 0; size <= 50; size++) { // any load of the table, the next put of a new key resizes it or not
+                for (boolean closedBefore : new boolean[]{false, true}) {
+                    final var table = new LongLongSnapshotHashtable(16);
+                    final Map<Long, Long> expected = new HashMap<>();
+                    for (long k = 1; k <= size; k++) {
+                        table.put(k, k * 10);
+                        expected.put(k, k * 10);
+                    }
+                    if (closedBefore) {
+                        table.snapshot().close();
+                    }
+                    final var taken = new LongLongSnapshotHashtable.Snapshot[1];
+                    assertEquals(7L, table.computeIfAbsent(key, k -> {
+                        taken[0] = table.snapshot(5L);
+                        return 7L;
+                    }));
+                    assertFalse(taken[0].containsKey(key));
+                    assertEquals(0L, taken[0].get(key));
+                    assertEquals(expected, collectEntries(taken[0]));
+
+                    expected.put(key, 7L);
+                    assertEquals(1L, table.deltaSize());
+                    assertEquals(size + 1L, table.size());
+                    assertEquals(expected, collectEntries(table));
+                    table.integrityCheck();
+
+                    assertEquals(7L, table.computeIfAbsent(key, k -> 8L));
+                    taken[0].close();
+                    assertTrue(table.mergeIfReleased());
+                    assertEquals(7L, table.computeIfAbsent(key, k -> 8L));
+                    assertEquals(expected, collectEntries(table));
+                    table.integrityCheck();
+                }
+            }
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void snapshot_waits_for_the_open_one_and_has_every_change_made_before_it() throws Exception {
+        final var table = new LongLongSnapshotHashtable(64);
+        final Map<Long, Long> model = new HashMap<>();
+        for (long k = 1; k <= 1000; k++) {
+            table.put(k, k);
+            model.put(k, k);
+        }
+        final Map<Long, Long> expectedFirst = Map.copyOf(model);
+        final var first = table.snapshot(1L);
+        for (long k = 500; k <= 1500; k++) {
+            table.put(k, -k);
+            model.put(k, -k);
+        }
+        for (long k = 100; k <= 600; k++) {
+            table.remove(k);
+            model.remove(k);
+        }
+        table.put(HashingUtils.SEED, 99L);
+        model.put(HashingUtils.SEED, 99L);
+
+        final Thread owner = Thread.currentThread();
+        final var closing = new AtomicBoolean();
+        final ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            final Future<Map<Long, Long>> readFirst = executor.submit(() -> {
+                try (first) {
+                    awaitParked(owner);
+                    final Map<Long, Long> entries = collectEntries(first);
+                    closing.set(true);
+                    return entries;
+                }
+            });
+            owner.interrupt();
+            final var second = table.snapshot(2L);
+            assertTrue(closing.get());
+            assertTrue("the interrupt status is kept", Thread.interrupted());
+            assertEquals(2L, second.sequence());
+            assertTrue(table.isSnapshotActive());
+            assertFalse(table.isSnapshotReleased());
+            assertEquals(0L, table.deltaSize());
+
+            final Map<Long, Long> expectedSecond = Map.copyOf(model);
+            table.clear();
+            table.put(1L, 1L);
+            assertEquals(expectedFirst, readFirst.get());
+            assertEquals(expectedSecond, collectEntries(second));
+            second.close();
+            assertTrue(table.mergeIfReleased());
+            assertEquals(Map.of(1L, 1L), collectEntries(table));
+            table.integrityCheck();
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /** The way out for an owner waiting for a lost reader; a reader that turns up later does not pass for a good one. */
+    @Test(timeout = 60_000)
+    public void snapshot_of_a_stuck_reader_can_be_closed_by_another_thread() throws Exception {
+        final var table = new LongLongSnapshotHashtable(64);
+        for (long k = 1; k <= 1000; k++) {
+            table.put(k, k);
+        }
+        final var first = table.snapshot(1L);
+        for (long k = 1; k <= 1000; k++) {
+            table.put(k, -k);
+        }
+        final Thread owner = Thread.currentThread();
+        final var goOn = new CountDownLatch(1);
+        final ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            final Future<?> stuck = executor.submit(() -> {
+                first.forEach((k, v) -> awaitLatch(goOn));
+                return null;
+            });
+            final Future<?> supervisor = executor.submit(() -> {
+                awaitParked(owner);
+                first.close();
+                return null;
+            });
+            final var second = table.snapshot(2L);
+            supervisor.get();
+            goOn.countDown();
+            final ExecutionException e = assertThrows(ExecutionException.class, stuck::get);
+            assertEquals(IllegalStateException.class, e.getCause().getClass());
+
+            final Map<Long, Long> entries = collectEntries(second);
+            assertEquals(1000, entries.size());
+            entries.forEach((k, v) -> assertEquals(-k, (long) v));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /**
+     * Shards on threads of their own, each applies its part of one sequence of commands, and snapshots ordered faster
+     * than the one reader writes them: every shard takes every snapshot, and together they are the state at its command.
+     */
+    @Test(timeout = 120_000)
+    public void shards_take_every_snapshot_at_the_same_command_however_slow_the_reader() throws Exception {
+        final int shards = 4;
+        final int snapshots = 30;
+        final int commandsPerSnapshot = 1000;
+        final long[] keys = new long[snapshots * commandsPerSnapshot];
+        final long[] values = new long[keys.length]; // 0 removes
+        final List<Map<Long, Long>> expected = new ArrayList<>();
+        final List<Map<Long, Long>> actual = new ArrayList<>();
+        final var rand = new SplittableRandom(5);
+        final Map<Long, Long> model = new HashMap<>();
+        for (int i = 0; i < keys.length; i++) {
+            keys[i] = i % 97 == 0 ? HashingUtils.SEED : rand.nextInt(3000);
+            values[i] = rand.nextInt(4) == 0 ? 0L : i + 1;
+            if (values[i] == 0L) {
+                model.remove(keys[i]);
+            } else {
+                model.put(keys[i], values[i]);
+            }
+            if ((i + 1) % commandsPerSnapshot == 0) {
+                expected.add(Map.copyOf(model));
+                actual.add(new ConcurrentHashMap<>());
+            }
+        }
+
+        final var waits = new AtomicInteger();
+        final ExecutorService reader = Executors.newSingleThreadExecutor();
+        final ExecutorService owners = Executors.newFixedThreadPool(shards);
+        try {
+            final List<Future<?>> done = new ArrayList<>();
+            for (int n = 0; n < shards; n++) {
+                final int shard = n;
+                done.add(owners.submit(() -> {
+                    final var table = new LongLongSnapshotHashtable(16);
+                    final List<Future<?>> reads = new ArrayList<>();
+                    for (int i = 0; i < keys.length; i++) {
+                        if (Math.floorMod(keys[i], shards) == shard) {
+                            if (values[i] == 0L) {
+                                table.remove(keys[i]);
+                            } else {
+                                table.put(keys[i], values[i]);
+                            }
+                        }
+                        if ((i + 1) % commandsPerSnapshot == 0) {
+                            if (table.isSnapshotActive() && !table.isSnapshotReleased()) {
+                                waits.incrementAndGet();
+                            }
+                            final var snapshot = table.snapshot(i / commandsPerSnapshot);
+                            reads.add(reader.submit(() -> {
+                                try (snapshot) {
+                                    Thread.sleep(1);
+                                    actual.get((int) snapshot.sequence()).putAll(collectEntries(snapshot));
+                                }
+                                return null;
+                            }));
+                        }
+                    }
+                    for (Future<?> read : reads) {
+                        read.get();
+                    }
+                    assertTrue(table.mergeIfReleased());
+                    table.integrityCheck();
+                    return null;
+                }));
+            }
+            for (Future<?> owner : done) {
+                owner.get();
+            }
+        } finally {
+            owners.shutdownNow();
+            reader.shutdownNow();
+        }
+        assertTrue("no snapshot had to wait, nothing tested", waits.get() > 0);
+        for (int i = 0; i < snapshots; i++) {
+            assertEquals("snapshot " + i, expected.get(i), actual.get(i));
+        }
+    }
+
+    /** Until the thread waits for a snapshot to be closed: there is nothing else it parks on in these tests. */
+    private static void awaitParked(Thread thread) {
+        while (thread.getState() != Thread.State.TIMED_WAITING) {
+            Thread.onSpinWait();
+        }
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     @Test
     public void steady_state_snapshot_cycles_reuse_delta_without_allocating_per_write() {
         final int size = 50_000;
@@ -848,6 +1082,37 @@ public class LongLongSnapshotHashtableTest extends LongLongHashtableAbstractTest
         assertArrayEquals(order, runWithMergeAt(9000).keysStream().toArray());
         assertEquals(merged9000.capacity(), runWithMergeAt(9000).capacity());
         assertFalse(Arrays.equals(order, merged5001.keysStream().toArray()));
+    }
+
+    /** The merge points are those of snapshot() then, and these are operations: no matter when the readers close. */
+    @Test
+    public void iteration_order_does_not_depend_on_the_readers_if_only_snapshot_merges() {
+        final var closedAtOnce = runWithMergesInSnapshot(1);
+        final var closedLate = runWithMergesInSnapshot(2999);
+        assertArrayEquals(closedAtOnce.keysStream().toArray(), closedLate.keysStream().toArray());
+        assertArrayEquals(closedAtOnce.valuesStream().toArray(), closedLate.valuesStream().toArray());
+        assertEquals(closedAtOnce.capacity(), closedLate.capacity());
+    }
+
+    private static LongLongSnapshotHashtable runWithMergesInSnapshot(int closeAfter) {
+        final var table = new LongLongSnapshotHashtable(16);
+        final var rand = new SplittableRandom(2);
+        LongLongSnapshotHashtable.Snapshot snapshot = null;
+        for (int i = 0; i < 30_000; i++) {
+            if (i % 3000 == 0) {
+                snapshot = table.snapshot(i);
+            } else if (i % 3000 == closeAfter) {
+                snapshot.close();
+            }
+            final long key = rand.nextInt(6000);
+            if (rand.nextInt(3) == 0) {
+                table.remove(key);
+            } else {
+                table.put(key, i);
+            }
+        }
+        table.integrityCheck();
+        return table;
     }
 
     private static LongLongSnapshotHashtable runWithMergeAt(int mergeAt) {

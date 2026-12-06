@@ -3,6 +3,7 @@ package exchange.core2.collections.hashtable;
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.LongUnaryOperator;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
@@ -40,16 +41,19 @@ import static exchange.core2.collections.hashtable.HashingUtils.SEED;
  * <ul>
  *     <li>One owner thread performs all operations on the table, including {@link #snapshot()} and
  *     {@link #mergeIfReleased()}.</li>
- *     <li>At most one snapshot may be open at a time; calling {@link #snapshot()} while an earlier snapshot is still
- *     open throws {@link IllegalStateException}. If the earlier snapshot is already closed but not yet merged,
- *     {@link #snapshot()} merges it first.</li>
+ *     <li>One snapshot is open at a time. {@link #snapshot()} does not refuse while an earlier one is open: it waits on
+ *     the owner thread until the reader has closed it, merges its delta and takes the new snapshot, with every change
+ *     made up to this call. So the shards of one process all take theirs at the same command, late perhaps, but none
+ *     without the others. The earlier snapshot must be closed by another thread: the owner, waiting, can not.</li>
  *     <li>A {@link Snapshot}, once safely published, may be read concurrently by any number of reader threads. It is
  *     closed once, after the last read of all of them: several readers must agree on who closes it, a
  *     {@code try (snapshot)} in each is a bug. {@link Snapshot#close()} publishes a volatile flag that
  *     {@link #mergeIfReleased()} reads before it changes the base table. A read that a close overtakes throws
  *     {@link IllegalStateException}, see {@link Snapshot}.</li>
  *     <li>A snapshot that is never closed (a task dropped by {@code ExecutorService.shutdownNow()}, for example) keeps
- *     the table in two-table mode, and the delta grows on.</li>
+ *     the table in two-table mode, the delta grows on, and the next {@link #snapshot()} waits forever. Any thread may
+ *     close it to let the owner go on: a reader still at work then ends with {@link IllegalStateException}, and what it
+ *     has written is to be thrown away.</li>
  * </ul>
  * <p>
  * Iteration order. {@link #forEach}, the streams and {@code toString} follow the slots. While a snapshot is active,
@@ -58,12 +62,12 @@ import static exchange.core2.collections.hashtable.HashingUtils.SEED;
  * snapshot never reaches the base - depends on <i>when</i> the merge runs, with any hash seed. Polling
  * {@link #mergeIfReleased()} makes that the timing of the reader thread: the same operations replayed, or applied by
  * a replica, give the same entries in another order. Where the order matters (a state hash, files compared byte by
- * byte) merge at points the operations define - at a given sequence, wait for the reader to close and then merge - or
- * do not depend on the order.
+ * byte) do not poll: leave the merge to the next {@link #snapshot()}, which comes at a sequence the operations define -
+ * the delta then holds the changes of the whole time between two snapshots - or do not depend on the order.
  * <p>
  * Cost:
  * <ul>
- *     <li>{@link #snapshot()} is O(1), unless it has to merge the previous one.</li>
+ *     <li>{@link #snapshot()} is O(1), unless it has to merge the previous one, or to wait for its reader first.</li>
  *     <li>While a snapshot is active, an operation probes the delta and, for a key not in it, the base table.</li>
  *     <li>The delta starts at {@link Builder#expectedDeltaSize} keys and doubles on the calling thread, as
  *     {@link LongLongHashtable} does. {@link #ensureCapacity(int)} does not change that: during a snapshot it
@@ -87,6 +91,10 @@ public final class LongLongSnapshotHashtable implements ILongLongHashtable {
     private static final int SMALL_DELTA_CAPACITY = 4096;
     /** a larger one is, after that many merges in a row that used less than 1/16 of it */
     private static final int QUIET_MERGES_TO_SHRINK = 8;
+
+    /** snapshot() waiting for the previous one to be closed: spins below a millisecond, then parks */
+    private static final int SPINS_BEFORE_PARK = 1 << 14;
+    private static final long PARK_NANOS = 50_000L;
 
     // Delta entry states; while a snapshot is active, whether a key exists in the effective base
     // (!baseCleared && base.containsKey(key)) is immutable, so each state preserves that fact:
@@ -223,25 +231,30 @@ public final class LongLongSnapshotHashtable implements ILongLongHashtable {
 
     /**
      * {@link #snapshot(long)} with sequence {@code 0}.
-     *
-     * @throws IllegalStateException if an earlier snapshot is still open
      */
     public Snapshot snapshot() {
         return snapshot(0L);
     }
 
     /**
-     * Freezes the current state with the caller's sequence label. O(1) - unless an earlier snapshot was closed and not
-     * yet merged: then this call merges it first, with the pause of {@link #mergeIfReleased()}. Call that one before,
-     * where the pause is acceptable.
-     *
-     * @throws IllegalStateException if an earlier snapshot is still open
+     * Freezes the current state with the caller's sequence label. O(1), if no snapshot is active.
+     * <p>
+     * An earlier snapshot that is closed and not yet merged is merged first, with the pause of
+     * {@link #mergeIfReleased()}: call that one before, where the pause is acceptable. For one that is still open this
+     * call waits, as long as it takes the reader to close it, and then merges it. In both cases the new snapshot has
+     * every change made before this call. Interrupts do not end the wait, the interrupt status is left as it is. To
+     * find out beforehand whether the call would wait: {@link #isSnapshotActive()} and not
+     * {@link #isSnapshotReleased()}.
+     * <p>
+     * Never returns if the earlier snapshot is to be closed by the calling thread itself, or by a task that waits for
+     * it. A snapshot whose reader is lost can be closed by any thread.
+     * <p>
+     * The one way to fail is the {@link OutOfMemoryError} of a merge, see {@link #mergeIfReleased()}: no snapshot is
+     * taken then, and the call can be repeated.
      */
     public Snapshot snapshot(long sequence) {
         if (activeSnapshot != null) {
-            if (!activeSnapshot.isClosed()) {
-                throw new IllegalStateException("a snapshot is already open");
-            }
+            awaitClosed(activeSnapshot);
             mergeReleased();
         }
         final boolean zeroPresent = base.hasZeroKey();
@@ -261,6 +274,23 @@ public final class LongLongSnapshotHashtable implements ILongLongHashtable {
                 sequence);
         activeSnapshot = snapshot;
         return snapshot;
+    }
+
+    private static void awaitClosed(Snapshot snapshot) {
+        for (int i = 0; i < SPINS_BEFORE_PARK; i++) {
+            if (snapshot.closed) {
+                return;
+            }
+            Thread.onSpinWait();
+        }
+        boolean interrupted = false;
+        while (!snapshot.closed) {
+            interrupted |= Thread.interrupted(); // with the status set parkNanos returns at once
+            LockSupport.parkNanos(snapshot, PARK_NANOS); // a thread dump shows what the owner waits for
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
@@ -521,11 +551,20 @@ public final class LongLongSnapshotHashtable implements ILongLongHashtable {
 
     @Override
     public long computeIfAbsent(long key, LongUnaryOperator mappingFunction) {
-        if (activeSnapshot == null) {
-            return base.computeIfAbsent(key, mappingFunction);
-        }
         final long k = key ^ SEED;
-        if (k == NOT_ALLOWED_KEY) {
+        if (activeSnapshot == null) {
+            // not base.computeIfAbsent: that would put into the base, frozen if the mapping function took a snapshot
+            if (k == NOT_ALLOWED_KEY) {
+                if (base.hasZeroKey()) {
+                    return base.zeroKeyValue();
+                }
+            } else {
+                final int baseOffset = base.findSlot(k);
+                if (baseOffset >= 0) {
+                    return base.valueAt(baseOffset);
+                }
+            }
+        } else if (k == NOT_ALLOWED_KEY) {
             if (combinedHasZeroKey) {
                 return currentZeroKeyValue();
             }
@@ -541,7 +580,7 @@ public final class LongLongSnapshotHashtable implements ILongLongHashtable {
             }
         }
         final long value = mappingFunction.applyAsLong(key);
-        // Re-enter put(key, value): the mapping function may have modified the table or merged the snapshot.
+        // Re-enter put(key, value): the mapping function may have modified the table, taken a snapshot or merged one.
         put(key, value);
         return value;
     }

@@ -325,19 +325,30 @@ table.put(42L, 1L);         // the owner goes on at once
 table.mergeIfReleased();    // later, where a pause is acceptable: true once the reader has closed the snapshot
 ```
 
-One snapshot at a time: `snapshot()` throws `IllegalStateException` while the previous one is open, and merges it
-first if it is closed and not merged yet. Any number of threads may read a snapshot, but it is closed once, after the
-last read of all of them — not by a `try (snapshot)` in each. A read that a `close()` overtakes throws
-`IllegalStateException`; `forEach` does that at its end, so what it handed out counts only if it returned normally.
+Any number of threads may read a snapshot, but it is closed once, after the last read of all of them — not by a
+`try (snapshot)` in each. A read that a `close()` overtakes throws `IllegalStateException`; `forEach` does that at its
+end, so what it handed out counts only if it returned normally.
+
+**The next snapshot while the previous one is open.** There is one snapshot at a time, but `snapshot()` does not refuse:
+it waits on the owner thread until the reader has closed the previous one, merges the changes and takes the new
+snapshot, with every change made up to the call. The owner does no other work meanwhile, so shards that take a snapshot
+at the same command all take it, each with the state at that command; none is left without.
+
+- The wait is as long as the rest of the previous read. To see beforehand whether there will be one:
+  `isSnapshotActive() && !isSnapshotReleased()`.
+- The previous snapshot has to be closed by another thread. An owner that is to close it itself waits forever.
+- So does the owner if the reader is lost — a task dropped by `shutdownNow()`. Any thread may then `close()` the
+  snapshot, and the owner goes on. A reader still at work gets `IllegalStateException`: throw away what it has written.
+- For several snapshots open at once: [`LongSnapshotRecordTable`](records.md#longsnapshotrecordtable).
 
 **Iteration order — with replay and replicas in mind.** `forEach`, the streams and `toString` follow the slots, and a
 merge puts the changed keys into the array in the order of the delta, not in the order of the operations. So the order
 depends on *when* the merge runs, and so does `capacity()` (a burst of keys added and removed within one snapshot never
 reaches the array). If `mergeIfReleased()` is polled, that moment is the timing of the reader thread: the same
 operations give the same entries, but another order from run to run and from replica to replica — with seed `0` too,
-unlike the other tables. Where the order matters (a state hash, snapshot files compared byte by byte), merge at points
-the operations define — at a given sequence, wait for the reader to close the snapshot, then merge — or do not depend
-on the order.
+unlike the other tables. Where the order matters (a state hash, snapshot files compared byte by byte), do not poll:
+leave the merge to the next `snapshot()`, which comes at a sequence the operations define, whenever the readers close.
+The delta then holds the changes of the whole time between two snapshots. Or do not depend on the order.
 
 **Cost**
 
@@ -346,7 +357,7 @@ on the order.
 | any operation, no snapshot active | that of `LongLongHashtable` and a check for a snapshot |
 | `get`, `containsKey`, `getOrDefault`, `put`, `remove`... while one is active | a probe of the delta, then, for a key not in it, of the table |
 | a key changed for the first time during the snapshot | may double the delta on the calling thread: `expectedDeltaSize` prevents that, `ensureCapacity` does not |
-| `snapshot()` | O(1), or a merge, if the previous snapshot is closed and not merged |
+| `snapshot()` | O(1); with the previous snapshot not merged yet — a merge, and before it a wait, if that one is still open |
 | `mergeIfReleased()` | a pause: a walk over the slots of the delta and a `put` or `remove` in the table per changed key; a rehash of the table if it has to grow; a `clear` of its array after a `clear()` during the snapshot |
 | `ensureCapacity` while a snapshot is active | the check of the argument; the rehash comes with the merge |
 
@@ -365,7 +376,7 @@ JDK 27, 2 forks of 5 one-second iterations, random keys. Means, ns per operation
 | `snapshot()`, `close()` and a merge with no changes | 8.7 | 8.7 |
 
 The pause of one `mergeIfReleased()`, updated keys, no growth of the table (the maximum includes the timer ticks of
-cores that are not isolated):
+cores that are not isolated; the values include the clock, which goes in steps of 10 ns: for one key an upper bound):
 
 | Entries | Keys in the delta | p50 | p99 | max |
 |---:|---:|---:|---:|---:|
@@ -384,9 +395,9 @@ per snapshot — 23 ns against 3.7.
   the limits are of the entries the owner sees, the delta is not a part of them
 - the delta takes 17 bytes a slot. It is kept for the next snapshot; one left too large by a burst is replaced after
   8 merges in a row that used less than 1/16 of it, but never by one smaller than `expectedDeltaSize` asks for
-- a snapshot that is never closed — a task dropped by `shutdownNow()` — keeps the delta growing
+- a snapshot that is never closed keeps the delta growing, and the next `snapshot()` waiting
 - an allocation that fails, in a `put` or in a merge, changes nothing: the table goes on, and the next merge tries again
-- for records of several fields, with several snapshots at once and no merge, but with copies of the shards written to:
+- for records of several fields, or several snapshots at once, with no merge, but with copies of the shards written to:
   [`LongSnapshotRecordTable`](records.md#longsnapshotrecordtable)
 
 ---

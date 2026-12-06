@@ -14,8 +14,9 @@
   of a moment while the owner goes on writing. `snapshot()` copies nothing; the changes made during the snapshot go
   into a delta, and `mergeIfReleased()` puts them into the table after the reader has closed the snapshot. That merge
   is a pause on the owner thread: 12 us for 1000 changed keys, 1.6 ms for 100 000, in a table of 1M entries (median,
-  AMD EPYC 9R05). One snapshot at a time. The iteration order depends on when the merge runs, with hash seed `0` too:
-  see [the docs](docs/hashtables.md#longlongsnapshothashtable) before relying on it in replay or replicas.
+  AMD EPYC 9R05). One snapshot at a time: the next `snapshot()` waits until the reader has closed the previous one. The
+  iteration order depends on when the merge runs, with hash seed `0` too: see
+  [the docs](docs/hashtables.md#longlongsnapshothashtable) before relying on it in replay or replicas.
 
 ## 0.9.0 (2026-12-02)
 
