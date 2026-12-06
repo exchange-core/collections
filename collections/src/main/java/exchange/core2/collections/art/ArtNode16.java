@@ -693,10 +693,10 @@ final class ArtNode16<V> extends ArtNode<V> {
 
     @Override
     @SuppressWarnings("unchecked")
-    public void recycle() {
+    public void recycle(final ObjectsPool pool) {
         if (nodeLevel != 0) {
             for (int i = 0; i < numChildren; i++) {
-                ((ArtNode<V>) nodes[i]).recycle();
+                ((ArtNode<V>) nodes[i]).recycle(objectsPool);
             }
         }
         Arrays.fill(nodes, null);
@@ -911,7 +911,7 @@ final class ArtNode16<V> extends ArtNode<V> {
             final ArtNode48<V> node48 = map.takeNode48();
             node48.cowInitFromNode16(this, nodeIndex, newElement, owned, map.epoch);
             if (owned) {
-                recycleSingle();
+                recycleSingle(objectsPool);
             } else {
                 map.retireNode(this);
             }
@@ -985,7 +985,7 @@ final class ArtNode16<V> extends ArtNode<V> {
                 final ArtNode4<V> newNode = map.takeNode4();
                 newNode.cowInitFromNode16Removing(this, pos, owned, map.epoch);
                 if (owned) {
-                    recycleSingle();
+                    recycleSingle(objectsPool);
                 } else {
                     map.retireNode(this);
                 }
@@ -1009,7 +1009,7 @@ final class ArtNode16<V> extends ArtNode<V> {
                 final ArtNode4<V> newNode = map.takeNode4();
                 newNode.cowInitFromNode16Removing(this, pos, owned, map.epoch);
                 if (owned) {
-                    recycleSingle();
+                    recycleSingle(objectsPool);
                 } else {
                     map.retireNode(this);
                 }
@@ -1043,14 +1043,14 @@ final class ArtNode16<V> extends ArtNode<V> {
             }
         }
         if (owned) {
-            recycleSingle();
+            recycleSingle(objectsPool);
         } else {
             map.retireNodeForClear(this, newestOpen);
         }
     }
 
     @Override
-    void recycleSingle() {
+    void recycleSingle(final ObjectsPool pool) {
         Arrays.fill(nodes, null);
         numChildren = 0;
         own = 0;

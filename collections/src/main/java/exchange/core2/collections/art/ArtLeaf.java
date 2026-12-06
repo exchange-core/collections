@@ -29,18 +29,16 @@ import java.util.Map;
  * A leaf takes the place of a child node. A node at level 0 (the last key byte) holds its values directly and
  * never points to a leaf; a second key turns the leaf into an ArtNode4, and the last key of an ArtNode4 at level 0
  * goes back into a leaf.
+ * <p>
+ * A leaf keeps no reference to its pool, the callers pass the pool of the map: with compact object headers (on by
+ * default in JDK 27) key, value and the snapshot epoch fill exactly 24 bytes, one more field would make every leaf
+ * 32 bytes - +19% memory per random key and 7-15% slower walks.
  */
 final class ArtLeaf<V> extends ArtNode<V> {
 
     /** internal key: the sign bit flipped, see LongAdaptiveRadixTreeMap.flipSignBit */
     long key;
     V value;
-
-    private final ObjectsPool objectsPool;
-
-    ArtLeaf(ObjectsPool objectsPool) {
-        this.objectsPool = objectsPool;
-    }
 
     static <V> ArtLeaf<V> create(final ObjectsPool objectsPool, final long key, final V value) {
         final ArtLeaf<V> leaf = objectsPool.get(ObjectsPool.ART_LEAF, ArtLeaf::new);
@@ -64,11 +62,12 @@ final class ArtLeaf<V> extends ArtNode<V> {
         // a second key: a Node4 at the highest byte where the two keys differ - not above the level of this slot,
         // as both keys came through the same parents
         final int newLevel = (63 - Long.numberOfLeadingZeros(key ^ this.key)) & 0xF8;
+        final ObjectsPool objectsPool = map.objectsPool;
         final ArtNode4<V> node = objectsPool.get(ObjectsPool.ART_NODE_4, ArtNode4::new);
         if (newLevel == 0) {
             // only the last byte differs: a node at level 0 holds the values itself
             node.initTwoKeys(this.key, this.value, key, value, 0);
-            recycle();
+            recycle(objectsPool);
             map.rememberPut(node);
         } else {
             node.initTwoKeys(this.key, this, key, create(objectsPool, key, value), newLevel);
@@ -82,7 +81,7 @@ final class ArtLeaf<V> extends ArtNode<V> {
             return this;
         }
         map.previousValue = value;
-        recycle();
+        recycle(map.objectsPool);
         return null;
     }
 
@@ -166,9 +165,9 @@ final class ArtLeaf<V> extends ArtNode<V> {
     }
 
     @Override
-    public void recycle() {
+    public void recycle(final ObjectsPool pool) {
         value = null;
-        objectsPool.put(ObjectsPool.ART_LEAF, this);
+        pool.put(ObjectsPool.ART_LEAF, this);
     }
 
     @Override
@@ -197,7 +196,7 @@ final class ArtLeaf<V> extends ArtNode<V> {
 
     @Override
     public ObjectsPool getObjectsPool() {
-        return objectsPool;
+        throw new UnsupportedOperationException("a leaf keeps no pool reference");
     }
 
     @Override
@@ -239,7 +238,7 @@ final class ArtLeaf<V> extends ArtNode<V> {
             final boolean owned = map.canMutateInPlace(this);
             node.cowInitTwoKeysLevel0(this.key, this.value, owned, key, value, map.epoch);
             if (owned) {
-                recycleSingle();
+                recycleSingle(map.objectsPool);
             } else {
                 map.retireNode(this);
             }
@@ -276,7 +275,7 @@ final class ArtLeaf<V> extends ArtNode<V> {
         map.previousValue = this.value;
         map.previousValueOwned = owned;
         if (owned) {
-            recycleSingle();
+            recycleSingle(map.objectsPool);
         } else {
             map.retireNode(this);
         }
@@ -290,7 +289,7 @@ final class ArtLeaf<V> extends ArtNode<V> {
             if (immediateRelease != null) {
                 immediateRelease.add(this.value);
             }
-            recycleSingle();
+            recycleSingle(map.objectsPool);
         } else {
             map.retireValueForClear(this.value, newestOpen);
             map.retireNodeForClear(this, newestOpen);
@@ -298,10 +297,10 @@ final class ArtLeaf<V> extends ArtNode<V> {
     }
 
     @Override
-    void recycleSingle() {
+    void recycleSingle(final ObjectsPool pool) {
         value = null;
         epoch = 0;
-        objectsPool.put(ObjectsPool.ART_LEAF, this);
+        pool.put(ObjectsPool.ART_LEAF, this);
     }
 
     @Override

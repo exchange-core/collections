@@ -711,10 +711,10 @@ final class ArtNode4<V> extends ArtNode<V> {
 
     @Override
     @SuppressWarnings("unchecked")
-    public void recycle() {
+    public void recycle(final ObjectsPool pool) {
         if (nodeLevel != 0) {
             for (int i = 0; i < numChildren; i++) {
-                ((ArtNode<V>) childAt(i)).recycle();
+                ((ArtNode<V>) childAt(i)).recycle(objectsPool);
             }
         }
         clearChildren();
@@ -946,7 +946,7 @@ final class ArtNode4<V> extends ArtNode<V> {
             final ArtNode16<V> node16 = map.takeNode16();
             node16.cowInitFromNode4(this, (short) nodeIndex, newElement, owned, map.epoch);
             if (owned) {
-                recycleSingle();
+                recycleSingle(objectsPool);
             } else {
                 map.retireNode(this);
             }
@@ -1004,7 +1004,7 @@ final class ArtNode4<V> extends ArtNode<V> {
                 final ArtLeaf<V> leaf = map.takeLeaf(
                         (nodeKey & -256L) | keyAt(remPos), (V) childAt(remPos), remOwned ? map.epoch : 0);
                 if (owned) {
-                    recycleSingle();
+                    recycleSingle(objectsPool);
                 } else {
                     map.retireNode(this);
                 }
@@ -1027,7 +1027,7 @@ final class ArtNode4<V> extends ArtNode<V> {
             if (numChildren == 2) {
                 final ArtNode<V> lastNode = (ArtNode<V>) childAt(1 - pos);
                 if (owned) {
-                    recycleSingle();
+                    recycleSingle(objectsPool);
                 } else {
                     map.retireNode(this);
                 }
@@ -1061,14 +1061,14 @@ final class ArtNode4<V> extends ArtNode<V> {
             }
         }
         if (owned) {
-            recycleSingle();
+            recycleSingle(objectsPool);
         } else {
             map.retireNodeForClear(this, newestOpen);
         }
     }
 
     @Override
-    void recycleSingle() {
+    void recycleSingle(final ObjectsPool pool) {
         clearChildren();
         numChildren = 0;
         own = 0;

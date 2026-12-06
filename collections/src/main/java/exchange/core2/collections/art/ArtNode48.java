@@ -832,7 +832,7 @@ final class ArtNode48<V> extends ArtNode<V> {
             final ArtNode256<V> node256 = map.takeNode256();
             node256.cowInitFromNode48(this, idx, newElement, owned, map.epoch);
             if (owned) {
-                recycleSingle();
+                recycleSingle(objectsPool);
             } else {
                 map.retireNode(this);
             }
@@ -889,7 +889,7 @@ final class ArtNode48<V> extends ArtNode<V> {
                 final ArtNode16<V> newNode = map.takeNode16();
                 newNode.cowInitFromNode48Removing(this, idx, owned, map.epoch);
                 if (owned) {
-                    recycleSingle();
+                    recycleSingle(objectsPool);
                 } else {
                     map.retireNode(this);
                 }
@@ -919,7 +919,7 @@ final class ArtNode48<V> extends ArtNode<V> {
                 final ArtNode16<V> newNode = map.takeNode16();
                 newNode.cowInitFromNode48Removing(this, idx, owned, map.epoch);
                 if (owned) {
-                    recycleSingle();
+                    recycleSingle(objectsPool);
                 } else {
                     map.retireNode(this);
                 }
@@ -958,14 +958,14 @@ final class ArtNode48<V> extends ArtNode<V> {
             }
         }
         if (owned) {
-            recycleSingle();
+            recycleSingle(objectsPool);
         } else {
             map.retireNodeForClear(this, newestOpen);
         }
     }
 
     @Override
-    void recycleSingle() {
+    void recycleSingle(final ObjectsPool pool) {
         Arrays.fill(nodes, null);
         Arrays.fill(indexes, (byte) -1);
         freeBitMask = 0L;
@@ -1024,11 +1024,11 @@ final class ArtNode48<V> extends ArtNode<V> {
 
     @Override
     @SuppressWarnings("unchecked")
-    public void recycle() {
+    public void recycle(final ObjectsPool pool) {
         if (nodeLevel != 0) {
             for (Object node : nodes) {
                 if (node != null) {
-                    ((ArtNode<V>) node).recycle();
+                    ((ArtNode<V>) node).recycle(objectsPool);
                 }
             }
         }

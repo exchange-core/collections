@@ -102,7 +102,7 @@ public final class LongAdaptiveRadixTreeSnapshotMap<V> {
     /** null in GC mode; non-null in explicit pool mode */
     private final Consumer<? super V> releaser;
     private final ToLongFunction<? super V> stateHash;
-    private final ObjectsPool objectsPool;
+    final ObjectsPool objectsPool;
 
     private ArtNode<V> root;
     private int size;
@@ -421,7 +421,7 @@ public final class LongAdaptiveRadixTreeSnapshotMap<V> {
         }
         int drained = 0;
         while (drained < max && !retiredNodes.isEmpty() && retiredNodes.peekLastSeenBy() < oldestOpen) {
-            ((ArtNode<?>) retiredNodes.pollFirst()).recycleSingle();
+            ((ArtNode<?>) retiredNodes.pollFirst()).recycleSingle(objectsPool);
             drained++;
         }
         if (drained > 0) {

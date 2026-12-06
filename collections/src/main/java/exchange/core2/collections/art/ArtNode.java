@@ -92,8 +92,10 @@ sealed abstract class ArtNode<V> permits ArtLeaf, ArtNode4, ArtNode16, ArtNode48
 
     /**
      * Returns this node and its whole subtree into the pool. The node must be unreachable afterwards.
+     *
+     * @param pool the pool of the map: a leaf keeps no reference to it, the other nodes use their own (the same)
      */
-    public abstract void recycle();
+    public abstract void recycle(ObjectsPool pool);
 
     /**
      * Get number of elements
@@ -128,6 +130,7 @@ sealed abstract class ArtNode<V> permits ArtLeaf, ArtNode4, ArtNode16, ArtNode48
     public abstract List<Map.Entry<Long, V>> entries();
 
 
+    /** @return the pool of an inner node; a leaf keeps none and throws */
     public abstract ObjectsPool getObjectsPool();
 
     /*
@@ -212,8 +215,10 @@ sealed abstract class ArtNode<V> permits ArtLeaf, ArtNode4, ArtNode16, ArtNode48
     /**
      * Clears only this node (never recursing into children) and returns it to its {@link ObjectsPool}. Used when
      * reclaiming a retired node whose children are still shared with other versions or retired separately.
+     *
+     * @param pool the pool of the map, as in {@link #recycle}
      */
-    abstract void recycleSingle();
+    abstract void recycleSingle(ObjectsPool pool);
 
     /**
      * Resets {@link #epoch} and value-ownership bits across this subtree when rebasing epochs with no open snapshots.

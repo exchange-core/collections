@@ -59,7 +59,7 @@ public final class LongAdaptiveRadixTreeMap<V> {
 
     private ArtNode<V> root = null;
 
-    private final ObjectsPool objectsPool;
+    final ObjectsPool objectsPool;
 
     private int size = 0;
 
@@ -421,7 +421,7 @@ public final class LongAdaptiveRadixTreeMap<V> {
      */
     public void clear() {
         if (root != null) {
-            root.recycle();
+            root.recycle(objectsPool);
             root = null;
         }
         size = 0;

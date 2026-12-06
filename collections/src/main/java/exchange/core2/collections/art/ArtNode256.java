@@ -778,7 +778,7 @@ final class ArtNode256<V> extends ArtNode<V> {
                 final ArtNode48<V> newNode = map.takeNode48();
                 newNode.cowInitFromNode256Removing(this, idx, owned, map.epoch);
                 if (owned) {
-                    recycleSingle();
+                    recycleSingle(objectsPool);
                 } else {
                     map.retireNode(this);
                 }
@@ -805,7 +805,7 @@ final class ArtNode256<V> extends ArtNode<V> {
                 final ArtNode48<V> newNode = map.takeNode48();
                 newNode.cowInitFromNode256Removing(this, idx, owned, map.epoch);
                 if (owned) {
-                    recycleSingle();
+                    recycleSingle(objectsPool);
                 } else {
                     map.retireNode(this);
                 }
@@ -841,14 +841,14 @@ final class ArtNode256<V> extends ArtNode<V> {
             }
         }
         if (owned) {
-            recycleSingle();
+            recycleSingle(objectsPool);
         } else {
             map.retireNodeForClear(this, newestOpen);
         }
     }
 
     @Override
-    void recycleSingle() {
+    void recycleSingle(final ObjectsPool pool) {
         Arrays.fill(nodes, null);
         Arrays.fill(occupied, 0L);
         if (own != null) {
@@ -913,11 +913,11 @@ final class ArtNode256<V> extends ArtNode<V> {
 
     @Override
     @SuppressWarnings("unchecked")
-    public void recycle() {
+    public void recycle(final ObjectsPool pool) {
         if (nodeLevel != 0) {
             for (Object node : nodes) {
                 if (node != null) {
-                    ((ArtNode<V>) node).recycle();
+                    ((ArtNode<V>) node).recycle(objectsPool);
                 }
             }
         }
