@@ -1,5 +1,5 @@
 # exchange collections
-[![][license img]][license]
+[![][central img]][central] [![][javadoc img]][javadoc] [![][license img]][license]
 
 **Exchange Collections** is an open source high-performance Java collections library, extracted from
 the [exchange-core](https://github.com/exchange-core/exchange-core) matching engine.
@@ -149,5 +149,9 @@ mvn clean install
 
 A collection's section: an example, the features, the cost of the operations, measurements and notes.
 
+[central]:https://central.sonatype.com/artifact/exchange.core2/collections
+[central img]:https://img.shields.io/maven-central/v/exchange.core2/collections
+[javadoc]:https://javadoc.io/doc/exchange.core2/collections
+[javadoc img]:https://javadoc.io/badge2/exchange.core2/collections/javadoc.svg
 [license]:LICENSE
 [license img]:https://img.shields.io/badge/License-Apache%202-blue.svg

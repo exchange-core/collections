@@ -10,7 +10,7 @@
 
     <artifactId>collections</artifactId>
     <name>${project.groupId}:${project.artifactId}</name>
-    <description>High performance primitive Java collections - no runtime dependencies</description>
+    <description>Low-latency Java collections for primitive and UUID keys: hashtables, Adaptive Radix Tree, record tables, indexed queues, point-in-time snapshots - no runtime dependencies</description>
 
     <properties>
         <maven.compiler.release>${published.compiler.release}</maven.compiler.release>
