@@ -128,6 +128,7 @@ mvn clean install
 | [`LongRollingWindow`](docs/price-and-time.md#longrollingwindow) | rate limits, sums over the last span of time | ring of timed deltas | time, delta: `long` | 0.8.0 |
 | [`LongTimeSeries`](docs/price-and-time.md#longtimeseries) | backtests: as-of lookups, several series replayed in time order | append-only time series | time → `long` | 0.8.0 |
 | [`ObjectsPool`](docs/art.md#objectspool) | objects used again instead of allocated: ART nodes, orders | object pool | – | 0.5.0 |
+| [`AccountBalances`](docs/ledger.md#accountbalances) | all open currencies of one account | contiguous primitive array | currency → available and reserved amounts | Unreleased |
 
 ## Documentation
 

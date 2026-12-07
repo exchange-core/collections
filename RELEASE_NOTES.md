@@ -19,6 +19,9 @@
   AMD EPYC 9R05). One snapshot at a time: the next `snapshot()` waits until the reader has closed the previous one. The
   iteration order depends on when the merge runs, with hash seed `0` too: see
   [the docs](docs/hashtables.md#longlongsnapshothashtable) before relying on it in replay or replicas.
+- **`AccountBalances`** (`collections-ledger`) keeps one account's currencies in a compact primitive array.
+  Currencies open and close explicitly and can be visited in opening order. Supports checked postings,
+  reusable atomic batches and an optional fixed currency count limit.
 
 ## 0.9.0 (2026-12-02)
 
