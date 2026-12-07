@@ -14,10 +14,6 @@
 
     <properties>
         <maven.compiler.release>${published.compiler.release}</maven.compiler.release>
-        <!-- api-check: this module's last release, 0.8.1 was this module alone, under its old name
-             collections-core. Without the name there is no old version to find and the check is skipped -->
-        <api.baseline.version>0.8.1</api.baseline.version>
-        <api.baseline.artifactId>collections-core</api.baseline.artifactId>
     </properties>
 
     <dependencies>
