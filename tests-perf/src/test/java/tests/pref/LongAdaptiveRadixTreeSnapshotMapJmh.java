@@ -34,10 +34,9 @@ import java.util.concurrent.TimeUnit;
  *     <li>{@code getDuringSnapshot} - {@code get} while a snapshot is open.</li>
  *     <li>{@code editRepeatDuringSnapshot} - repeated {@code edit} of already-copied keys during an open snapshot.</li>
  *     <li>{@code snapshotTakeAndClose} - O(1) cost of {@code snapshot()} + {@code close()}.</li>
- *     <li>{@code firstEditAfterSnapshot} / {@code firstDeleteSetAfterSnapshot} - GC-mode {@code snapshot()} + first
- *     COW write on a freshly frozen path + {@code close()} (no {@code reclaim()} inside the timed method; subtract
- *     {@code snapshotTakeAndClose} for the first-write path-copy cost, including dense
- *     {@code ArtNode48}/{@code ArtNode256} copies on {@code book-20k}).</li>
+ *     <li>{@code firstEditAfterSnapshot} / {@code firstDeleteSetAfterSnapshot} time the first write to a freshly
+ *     frozen path in GC mode. JMH runs snapshot capture, close and node reclamation outside the timed operation.
+ *     Read these scores directly. Each invocation incurs the cost of an individual timer sample.</li>
  *     <li>{@code editPeriodicSnapshot} / {@code deleteSetPeriodicSnapshot} - sustained value edits and structural
  *     delete+set churn with periodic snapshots, pooled values, and bounded {@code reclaim()}.</li>
  *     <li>{@code editWithReader} / {@code deleteSetWithReader} - same with a live background reader walking every
@@ -143,7 +142,6 @@ public class LongAdaptiveRadixTreeSnapshotMapJmh {
 
         RecordPool normalPool;
         LongAdaptiveRadixTreeSnapshotMap<Record10> normalMap;
-        LongAdaptiveRadixTreeSnapshotMap<Record10> firstWriteGcMap;
         LongAdaptiveRadixTreeSnapshotMap<Record10> activeMap;
         LongAdaptiveRadixTreeSnapshotMap.Snapshot<Record10> openSnapshot;
         long[] readRing;
@@ -158,7 +156,6 @@ public class LongAdaptiveRadixTreeSnapshotMapJmh {
             final var profile = ArtKeyProfiles.parse(keys, 42L);
             normalPool = new RecordPool();
             normalMap = buildPopulated(profile.keys, normalPool);
-            firstWriteGcMap = buildPopulatedGc(profile.keys);
             activeMap = buildPopulated(profile.keys, new RecordPool());
             openSnapshot = activeMap.snapshot(0L);
 
@@ -181,6 +178,47 @@ public class LongAdaptiveRadixTreeSnapshotMapJmh {
             if (openSnapshot != null) {
                 openSnapshot.close();
             }
+            release(affinity);
+        }
+    }
+
+    @State(Scope.Thread)
+    public static class FirstWriteState {
+
+        @Param({"book-20k", "ids-50k", "random-1m"})
+        public String keys;
+
+        LongAdaptiveRadixTreeSnapshotMap<Record10> map;
+        LongAdaptiveRadixTreeSnapshotMap.Snapshot<Record10> snapshot;
+        long[] ring;
+        int idx;
+        long key;
+        long seq;
+        private CpuAffinity affinity;
+
+        @Setup(Level.Trial)
+        public void setUp() {
+            affinity = maybeAcquireCore();
+            final var profile = ArtKeyProfiles.parse(keys, 42L);
+            map = buildPopulatedGc(profile.keys);
+            ring = sampleRing(profile, RING, new SplittableRandom(43L));
+        }
+
+        @Setup(Level.Invocation)
+        public void freeze() {
+            key = ring[idx++ & RING_MASK];
+            snapshot = map.snapshot(++seq);
+        }
+
+        @TearDown(Level.Invocation)
+        public void releaseSnapshot() {
+            snapshot.close();
+            // Drain the previous write's nodes before the next timed operation can recycle them.
+            map.reclaim();
+        }
+
+        @TearDown(Level.Trial)
+        public void tearDown() {
             release(affinity);
         }
     }
@@ -359,33 +397,21 @@ public class LongAdaptiveRadixTreeSnapshotMapJmh {
         return sz;
     }
 
-    /**
-     * GC-mode {@code snapshot()} + first edit on a freshly frozen path + {@code close()} (no {@code reclaim()} call;
-     * subtract {@link #snapshotTakeAndClose} to isolate the first-write path-copy + value-copy cost).
-     */
+    /** Includes copying the frozen path and the existing value. */
     @Benchmark
-    public long firstEditAfterSnapshot(SnapshotMapState s) {
-        final var snap = s.firstWriteGcMap.snapshot(++s.seq);
-        final Record10 r = s.firstWriteGcMap.edit(s.readRing[s.idx++ & RING_MASK]);
-        r.f1 = s.seq;
-        snap.close();
-        return r.f1;
+    public long firstEditAfterSnapshot(FirstWriteState s) {
+        final Record10 r = s.map.edit(s.key);
+        return r.f1 = s.seq;
     }
 
-    /**
-     * GC-mode {@code snapshot()} + first structural delete+set on a freshly frozen path + {@code close()} (no
-     * {@code reclaim()} call; subtract {@link #snapshotTakeAndClose} to isolate the structural path-copy cost).
-     */
+    /** Includes deleting the key, allocating a replacement value and reinserting it. */
     @Benchmark
-    public long firstDeleteSetAfterSnapshot(SnapshotMapState s) {
-        final long key = s.readRing[s.idx++ & RING_MASK];
-        final var snap = s.firstWriteGcMap.snapshot(++s.seq);
-        s.firstWriteGcMap.delete(key);
+    public long firstDeleteSetAfterSnapshot(FirstWriteState s) {
+        s.map.delete(s.key);
         final Record10 r = new Record10();
-        r.f0 = key;
+        r.f0 = s.key;
         r.f1 = s.seq;
-        s.firstWriteGcMap.set(key, r);
-        snap.close();
+        s.map.set(s.key, r);
         return r.f1;
     }
 
