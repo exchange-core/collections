@@ -419,9 +419,36 @@ public final class LongLongHashtable implements ILongLongHashtable {
     public void ensureCapacity(int expectedSize) {
         final int capacity = HashingUtils.capacityFor(HashingUtils.keysInArray(expectedSize, hasZeroKey),
                 upsizeThresholdPerc, maxCapacity, maxLoad);
+        ensureCapacitySlots(capacity);
+    }
+
+    /** Rehashes directly to a validated power-of-two slot capacity, if larger than the current one. */
+    void ensureCapacitySlots(int capacity) {
         if (capacity > mask + 1) {
             switchToNewArray(HashtableResizer.rehash(data, capacity, missingValue));
         }
+    }
+
+    /** Single-probe lookup for a seeded key k != 0; returns the array offset if present, or -1 if absent. */
+    int findSlot(long k) {
+        final int offset = HashingUtils.findFreeOffset(k, data, mask);
+        return data[offset] == k ? offset : -1;
+    }
+
+    long valueAt(int offset) {
+        return data[offset + 1];
+    }
+
+    boolean hasZeroKey() {
+        return hasZeroKey;
+    }
+
+    long zeroKeyValue() {
+        return zeroKeyValue;
+    }
+
+    long[] dataArray() {
+        return data;
     }
 
     /**

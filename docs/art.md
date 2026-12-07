@@ -3,6 +3,7 @@
 [exchange collections](../README.md) › Adaptive Radix Tree
 
 - [`LongAdaptiveRadixTreeMap`](#longadaptiveradixtreemap) — a sorted `long` → object map
+- [`LongAdaptiveRadixTreeSnapshotMap`](#longadaptiveradixtreesnapshotmap) — experimental: a sorted `long` → mutable object map with O(1) multi-version snapshots
 - [`ObjectsPool`](#objectspool) — the pool its nodes come from and go back to
 
 ---
@@ -197,8 +198,8 @@ object for all keys), JDK 26 with compressed oops; small maps built in copies, 1
 | sparse: every key alone in its 256-key block, 1M | 36.4 B | 64 B | 40 B |
 | random 64-bit, 1M | 53.5 B | 64 B | 40 B |
 
-Dense keys share the nodes of the last level, up to 256 keys in a 1128-byte node; a key alone in its
-256-key block is a leaf of 32 bytes (a 4-key node is 56 bytes, a 16-key one 168, a 48-key one 584). An
+Dense keys share the nodes of the last level, up to 256 keys in a 1136-byte node; a key alone in its
+256-key block is a leaf of 32 bytes (a 4-key node is 56 bytes, a 16-key one 176, a 48-key one 592). An
 empty map with a pool of its own takes 3.6 KB, most of it the arrays of the pool (0.7 KB with
 `poolCapacity(0)`, a few dozen bytes on a shared pool); the pool also keeps the free nodes — up to ~115 KB at
 the default capacity, once the map has shrunk by that much.
@@ -229,10 +230,101 @@ a price with `forEach(from, ...)` 44 / 62 ns, 73 / 125 ns, 81 / 140 ns.
 
 ---
 
+## LongAdaptiveRadixTreeSnapshotMap
+
+Experimental. A sorted `long` → mutable object Adaptive Radix Tree whose owner can capture O(1) point-in-time
+snapshots and continue mutating live entries while one or more reader threads traverse any captured snapshot in signed
+key order — with zero merge pause and pooled node recycling.
+
+Inside, structural mutations use bottom-up path copying over the existing ART nodes (`ArtLeaf`, `ArtNode4`,
+`ArtNode16`, `ArtNode48`, `ArtNode256`): a node is owned by the writer iff its epoch is above the newest open
+snapshot, and terminal nodes track per-slot value ownership bits. Frozen nodes are never mutated in place; replaced
+frozen nodes are retired and automatically returned to `ObjectsPool` in small bounded batches across subsequent writes
+(including update-only `edit` workloads) once every snapshot that could reach them has ended. Snapshot reads reuse the
+shared ART traversal code directly, and live `forEach*` walks re-seek transparently whenever copy-on-write replaces
+nodes so callbacks never observe retired nodes or released values.
+
+```java
+import exchange.core2.collections.art.LongAdaptiveRadixTreeSnapshotMap;
+import exchange.core2.collections.hashtable.SnapshotValues;
+
+// GC mode for values (nodes are still pooled and auto-reclaimed via ObjectsPool)
+final var stops = LongAdaptiveRadixTreeSnapshotMap.builder(StopOrder::deepCopy)
+        .poolCapacity(4096)
+        .build();
+
+// Pool mode for values: pass a SnapshotValues<V> or .releaser(pool::put)
+final var pooled = LongAdaptiveRadixTreeSnapshotMap.builder(stopOrderPool)
+        .poolCapacity(4096)
+        .build();
+
+stops.set(10_000L, new StopOrder(10_000L, 50));
+
+final var snap = stops.snapshot(sequence);          // O(1): never refuses, never waits
+executor.execute(() -> {
+    try (snap) {
+        snap.forEach((price, order) -> output.write(price, order));
+    }
+});
+
+// Mutate via edit(): copies at most once per key per snapshot
+final StopOrder writable = stops.edit(10_000L);
+writable.size = 75;
+
+// Fast removal (no copy) vs slow removal (transfers a writable copy if a snapshot sees it)
+stops.delete(10_000L);
+final StopOrder taken = stops.remove(10_500L);
+
+// Pool mode: release eligible retired values in bounded batches
+pooled.reclaim(64);
+```
+
+**Ownership contract** (same `SnapshotValues` model as `UuidObjectSnapshotHashtable`):
+- `get`, neighbour lookups (`higherValue`/`lowerValue`/`ceilingValue`/`floorValue`, `firstValue`/`lastValue`),
+  `forEach*`, `Cursor.value()`, and `putIfAbsent` (when present) return **read-only** references. Never mutate them —
+  including before passing the same reference back to `set` (setting the exact instance already stored is a no-op).
+- `edit`, `editOrCreate`, and `Cursor.edit()` return a writable instance valid **only until the next `snapshot()`**.
+  Repeated `edit` calls for the same key before the next snapshot return the same instance without copying again.
+- `set`, `putIfAbsent` (when absent), `setAndGetLowerValue`/`setAndGetHigherValue`, and `putAllSorted` transfer
+  ownership of supplied values to the map.
+- `delete`, `deleteFirst`, `deleteLast`, `deleteRange`, and `Cursor.delete()` never copy values; `remove`,
+  `pollFirstValue`, `pollLastValue`, and `Cursor.remove()` copy before unlinking if an open snapshot can still see
+  the value.
+- **Reclamation:** in GC mode (`builder(UnaryOperator)`), values are left to the GC (`reclaim` returns `0` for values)
+  while retired ART nodes drain back to `ObjectsPool` automatically across writes (or immediately via `reclaim()`).
+  In pool mode (`builder(SnapshotValues)` or `.releaser(...)`), call `reclaim(max)` periodically so retired values
+  return to the pool in bounded batches; `retiredCount()` and `openSnapshots()` expose queue depth and open readers.
+- **Verification mode (for tests):** `.verifyWith(MyValue::stateHash)` records value hashes and a frozen-tree
+  structural hash on each `snapshot()`, reporting any forgotten `edit`, stale-reference write, or frozen-node
+  mutation on snapshot reads and `close()`.
+
+**Snapshot reads, threads, and cursors:**
+- `Snapshot` supports `get`, `getOrDefault`, `containsKey`, `ceilingValue`/`floorValue`/`higherValue`/`lowerValue`,
+  `firstKey`/`lastKey`/`firstValue`/`lastValue`, ascending/descending `forEach` (full or from a key with a limit),
+  and reusable `SnapshotCursor` (`snap.cursor()`).
+- One owner thread performs all live operations, `snapshot()`, and `reclaim()`. Any number of reader threads may read
+  a safely published `Snapshot` concurrently; call `close()` once after the last read completes. `close()` is
+  idempotent and immediately drops the root reference so a held closed snapshot pins no tree memory. A read overtaken
+  by `close()` throws `IllegalStateException` (in `forEach`, entries handed to the consumer count only if `forEach`
+  returns normally). A dropped snapshot counts as ended once garbage-collected.
+- Any number of snapshots may be open simultaneously and closed in any order.
+- On the live map, `Cursor` tracks key-set changes (`ConcurrentModificationException`) separately from copy-on-write
+  node replacements (which re-seek transparently so `cursor.edit()` or `map.edit(...)` keeps the cursor valid).
+- **Failure safety:** an exception from `copier` (in `edit` or `remove`) leaves the map unchanged; `clear()` finishes
+  clearing the map completely before invoking `releaser`.
+- **Epochs and node layout:** epochs are `int` (keeping `ArtLeaf` at 32 B and `ArtNode4` at 56 B under compressed
+  oops; `ArtNode16`, `ArtNode48`, and `ArtNode256` shells grow by 8 B each). Once `2^30` snapshots have been taken,
+  epochs opportunistically rebase to `0` on the next `snapshot()` when no snapshots are open, throwing
+  `IllegalStateException` only if snapshots stay continuously overlapping all the way to `Integer.MAX_VALUE`.
+- **Benchmarks:** `LongAdaptiveRadixTreeSnapshotMapJmh` (in `tests-perf`, including `firstEditAfterSnapshot`,
+  `firstDeleteSetAfterSnapshot`, `deleteSetPeriodicSnapshot`, and `deleteSetWithReader`). Not yet measured on AWS.
+
+---
+
 ## ObjectsPool
 
 A simple, non-thread-safe, array-backed pool of pre-allocated objects, used internally by
-`LongAdaptiveRadixTreeMap` to recycle its nodes.
+`LongAdaptiveRadixTreeMap` and `LongAdaptiveRadixTreeSnapshotMap` to recycle their nodes.
 
 ```java
 import exchange.core2.collections.objpool.ObjectsPool;

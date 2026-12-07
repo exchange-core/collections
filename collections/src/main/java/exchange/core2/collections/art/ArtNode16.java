@@ -46,6 +46,9 @@ final class ArtNode16<V> extends ArtNode<V> {
 
     byte numChildren;
 
+    /** value-ownership bitmask at level 0 (bit i for slot i); unused at inner levels and in plain ART */
+    short own;
+
     private final ObjectsPool objectsPool;
 
     ArtNode16(ObjectsPool objectsPool) {
@@ -690,10 +693,10 @@ final class ArtNode16<V> extends ArtNode<V> {
 
     @Override
     @SuppressWarnings("unchecked")
-    public void recycle() {
+    public void recycle(final ObjectsPool pool) {
         if (nodeLevel != 0) {
             for (int i = 0; i < numChildren; i++) {
-                ((ArtNode<V>) nodes[i]).recycle();
+                ((ArtNode<V>) nodes[i]).recycle(objectsPool);
             }
         }
         Arrays.fill(nodes, null);
@@ -715,6 +718,382 @@ final class ArtNode16<V> extends ArtNode<V> {
     @Override
     public ObjectsPool getObjectsPool() {
         return objectsPool;
+    }
+
+    /* ------------------------- Copy-on-write snapshot support ------------------------- */
+
+    void cowInitFromNode4(final ArtNode4<V> src, final short subKey, final Object newElement,
+                          final boolean srcOwned, final int newEpoch) {
+        final int sourceSize = src.numChildren; // 4
+        this.nodeLevel = src.nodeLevel;
+        this.nodeKey = src.nodeKey;
+        this.epoch = newEpoch;
+        this.numChildren = (byte) (sourceSize + 1);
+        int inserted = 0;
+        int ownMask = 0;
+        for (int i = 0; i < sourceSize; i++) {
+            final int key = src.keyAt(i);
+            if (inserted == 0 && key > subKey) {
+                keys[i] = subKey;
+                nodes[i] = newElement;
+                if (nodeLevel == 0) {
+                    ownMask |= (1 << i);
+                }
+                inserted = 1;
+            }
+            final int pos = i + inserted;
+            keys[pos] = (short) key;
+            nodes[pos] = src.childAt(i);
+            if (srcOwned && nodeLevel == 0 && ((src.own & (1 << i)) != 0)) {
+                ownMask |= (1 << pos);
+            }
+        }
+        if (inserted == 0) {
+            keys[sourceSize] = subKey;
+            nodes[sourceSize] = newElement;
+            if (nodeLevel == 0) {
+                ownMask |= (1 << sourceSize);
+            }
+        }
+        this.own = (short) ownMask;
+    }
+
+    void cowInitFromNode48Removing(final ArtNode48<V> src, final int skipKeyByte,
+                                   final boolean srcOwned, final int newEpoch) {
+        this.nodeLevel = src.nodeLevel;
+        this.nodeKey = src.nodeKey;
+        this.epoch = newEpoch;
+        this.numChildren = (byte) (src.numChildren - 1);
+        byte dst = 0;
+        int ownMask = 0;
+        for (int i = src.nextOccupied(0); i >= 0; i = src.nextOccupied(i + 1)) {
+            if (i == skipKeyByte) {
+                continue;
+            }
+            final byte slot = src.indexes[i];
+            this.keys[dst] = (short) i;
+            this.nodes[dst] = src.nodes[slot];
+            if (srcOwned && nodeLevel == 0 && ((src.own & (1L << slot)) != 0L)) {
+                ownMask |= (1 << dst);
+            }
+            dst++;
+        }
+        this.own = (short) ownMask;
+    }
+
+    private ArtNode16<V> cowCopyAndRetire(final LongAdaptiveRadixTreeSnapshotMap<V> map) {
+        final ArtNode16<V> copy = map.takeNode16();
+        final int n = this.numChildren;
+        System.arraycopy(this.keys, 0, copy.keys, 0, n);
+        System.arraycopy(this.nodes, 0, copy.nodes, 0, n);
+        copy.nodeKey = this.nodeKey;
+        copy.nodeLevel = this.nodeLevel;
+        copy.numChildren = this.numChildren;
+        copy.epoch = map.epoch;
+        copy.own = 0;
+        map.retireNode(this);
+        return copy;
+    }
+
+    private void cowInsertAt(final int pos, final short keyByte, final Object child, final boolean markOwned) {
+        final int copyLength = numChildren - pos;
+        if (copyLength != 0) {
+            System.arraycopy(keys, pos, keys, pos + 1, copyLength);
+            System.arraycopy(nodes, pos, nodes, pos + 1, copyLength);
+        }
+        keys[pos] = keyByte;
+        nodes[pos] = child;
+        numChildren++;
+        if (nodeLevel == 0) {
+            final int lowMask = (1 << pos) - 1;
+            final int cur = own & 0xFFFF;
+            own = (short) (((cur & ~lowMask) << 1) | (cur & lowMask) | (markOwned ? (1 << pos) : 0));
+        }
+    }
+
+    private void cowRemoveAt(final int pos) {
+        removeElementAtPos(pos);
+        if (nodeLevel == 0) {
+            final int lowMask = (1 << pos) - 1;
+            final int cur = own & 0xFFFF;
+            own = (short) ((cur & lowMask) | ((cur >>> 1) & ~lowMask));
+        }
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    Object findForEdit(final long key, final int level, final int newestOpen,
+                       final LongAdaptiveRadixTreeSnapshotMap<V> map) {
+        if (level != nodeLevel && ((key ^ nodeKey) & (-1L << (nodeLevel + 8))) != 0) {
+            return null;
+        }
+        final short nodeIndex = (short) ((key >>> nodeLevel) & 0xFF);
+        for (int i = 0; i < numChildren; i++) {
+            final short index = keys[i];
+            if (index == nodeIndex) {
+                final Object child = nodes[i];
+                if (nodeLevel == 0) {
+                    final boolean slotOwn = (own & (1 << i)) != 0;
+                    if (this.epoch > newestOpen && slotOwn) {
+                        return child;
+                    }
+                    map.editFoundValue = (V) child;
+                    map.editFoundNodeEpoch = this.epoch;
+                    map.editFoundSlotOwn = slotOwn;
+                    return NEEDS_COW;
+                }
+                return ((ArtNode<V>) child).findForEdit(key, nodeLevel - 8, newestOpen, map);
+            }
+            if (nodeIndex < index) {
+                break;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    ArtNode<V> cowSet(final long key, final int level, final V value,
+                      final LongAdaptiveRadixTreeSnapshotMap<V> map) {
+        if (level != nodeLevel) {
+            final ArtNode<V> branch = LongAdaptiveRadixTreeSnapshotMap.cowBranchIfRequired(
+                    key, value, nodeKey, nodeLevel, this, map);
+            if (branch != null) {
+                return branch;
+            }
+        }
+        final short nodeIndex = (short) ((key >>> nodeLevel) & 0xFF);
+        int pos = 0;
+        while (pos < numChildren) {
+            if (nodeIndex == keys[pos]) {
+                if (nodeLevel == 0) {
+                    final V existing = (V) nodes[pos];
+                    if (existing == value) {
+                        map.setNoOp = true;
+                        return null;
+                    }
+                    final boolean owned = map.canMutateInPlace(this);
+                    map.previousValue = existing;
+                    map.previousValueOwned = owned && ((own & (1 << pos)) != 0);
+                    final ArtNode16<V> target = owned ? this : cowCopyAndRetire(map);
+                    target.nodes[pos] = value;
+                    target.own = (short) ((target.own & 0xFFFF) | (1 << pos));
+                    map.rememberPut(target);
+                    return target == this ? null : target;
+                } else {
+                    final ArtNode<V> replaced = ((ArtNode<V>) nodes[pos]).cowSet(key, nodeLevel - 8, value, map);
+                    if (replaced == null) {
+                        return null;
+                    }
+                    final boolean owned = map.canMutateInPlace(this);
+                    final ArtNode16<V> target = owned ? this : cowCopyAndRetire(map);
+                    target.nodes[pos] = replaced;
+                    return target == this ? null : target;
+                }
+            }
+            if (nodeIndex < keys[pos]) {
+                break;
+            }
+            pos++;
+        }
+
+        // new key
+        final Object newElement = nodeLevel == 0 ? value : map.takeLeaf(key, value, map.epoch);
+        final boolean owned = map.canMutateInPlace(this);
+        if (numChildren != 16) {
+            final ArtNode16<V> target = owned ? this : cowCopyAndRetire(map);
+            target.cowInsertAt(pos, nodeIndex, newElement, true);
+            if (nodeLevel == 0) {
+                map.rememberPut(target);
+            }
+            return target == this ? null : target;
+        } else {
+            final ArtNode48<V> node48 = map.takeNode48();
+            node48.cowInitFromNode16(this, nodeIndex, newElement, owned, map.epoch);
+            if (owned) {
+                recycleSingle(objectsPool);
+            } else {
+                map.retireNode(this);
+            }
+            if (node48.nodeLevel == 0) {
+                map.rememberPut(node48);
+            }
+            return node48;
+        }
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    ArtNode<V> cowReplaceValue(final long key, final int level, final V newValue,
+                               final LongAdaptiveRadixTreeSnapshotMap<V> map) {
+        final short nodeIndex = (short) ((key >>> nodeLevel) & 0xFF);
+        int pos = -1;
+        for (int i = 0; i < numChildren; i++) {
+            if (keys[i] == nodeIndex) {
+                pos = i;
+                break;
+            }
+        }
+        if (pos < 0) {
+            throw new IllegalStateException("cowReplaceValue: missing key in ArtNode16");
+        }
+        if (nodeLevel == 0) {
+            final boolean owned = map.canMutateInPlace(this);
+            final ArtNode16<V> target = owned ? this : cowCopyAndRetire(map);
+            target.nodes[pos] = newValue;
+            target.own = (short) ((target.own & 0xFFFF) | (1 << pos));
+            return target == this ? null : target;
+        }
+        final ArtNode<V> replaced = ((ArtNode<V>) nodes[pos]).cowReplaceValue(key, nodeLevel - 8, newValue, map);
+        if (replaced == null) {
+            return null;
+        }
+        final boolean owned = map.canMutateInPlace(this);
+        final ArtNode16<V> target = owned ? this : cowCopyAndRetire(map);
+        target.nodes[pos] = replaced;
+        return target == this ? null : target;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    ArtNode<V> cowRemove(final long key, final int level, final LongAdaptiveRadixTreeSnapshotMap<V> map) {
+        if (level != nodeLevel && ((key ^ nodeKey) & (-1L << (nodeLevel + 8))) != 0) {
+            return this;
+        }
+        final short nodeIndex = (short) ((key >>> nodeLevel) & 0xFF);
+        Object child = null;
+        int pos = 0;
+        while (pos < numChildren) {
+            if (nodeIndex == keys[pos]) {
+                child = nodes[pos];
+                break;
+            }
+            if (nodeIndex < keys[pos]) {
+                return this;
+            }
+            pos++;
+        }
+        if (child == null) {
+            return this;
+        }
+
+        if (nodeLevel == 0) {
+            final boolean owned = map.canMutateInPlace(this);
+            map.previousValue = (V) child;
+            map.previousValueOwned = owned && ((own & (1 << pos)) != 0);
+            if (numChildren == NODE4_SWITCH_THRESHOLD + 1) {
+                final ArtNode4<V> newNode = map.takeNode4();
+                newNode.cowInitFromNode16Removing(this, pos, owned, map.epoch);
+                if (owned) {
+                    recycleSingle(objectsPool);
+                } else {
+                    map.retireNode(this);
+                }
+                return newNode;
+            }
+            final ArtNode16<V> target = owned ? this : cowCopyAndRetire(map);
+            target.cowRemoveAt(pos);
+            return target;
+        } else {
+            final ArtNode<V> resized = ((ArtNode<V>) child).cowRemove(key, nodeLevel - 8, map);
+            if (resized == child) {
+                return this;
+            }
+            final boolean owned = map.canMutateInPlace(this);
+            if (resized != null) {
+                final ArtNode16<V> target = owned ? this : cowCopyAndRetire(map);
+                target.nodes[pos] = resized;
+                return target;
+            }
+            if (numChildren == NODE4_SWITCH_THRESHOLD + 1) {
+                final ArtNode4<V> newNode = map.takeNode4();
+                newNode.cowInitFromNode16Removing(this, pos, owned, map.epoch);
+                if (owned) {
+                    recycleSingle(objectsPool);
+                } else {
+                    map.retireNode(this);
+                }
+                return newNode;
+            }
+            final ArtNode16<V> target = owned ? this : cowCopyAndRetire(map);
+            target.cowRemoveAt(pos);
+            return target;
+        }
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    void cowClear(final int newestOpen, final LongAdaptiveRadixTreeSnapshotMap<V> map,
+                  final ArrayList<V> immediateRelease) {
+        final boolean owned = this.epoch > newestOpen;
+        if (nodeLevel == 0) {
+            for (int i = 0; i < numChildren; i++) {
+                final V v = (V) nodes[i];
+                if (owned && ((own & (1 << i)) != 0)) {
+                    if (immediateRelease != null) {
+                        immediateRelease.add(v);
+                    }
+                } else {
+                    map.retireValueForClear(v, newestOpen);
+                }
+            }
+        } else {
+            for (int i = 0; i < numChildren; i++) {
+                ((ArtNode<V>) nodes[i]).cowClear(newestOpen, map, immediateRelease);
+            }
+        }
+        if (owned) {
+            recycleSingle(objectsPool);
+        } else {
+            map.retireNodeForClear(this, newestOpen);
+        }
+    }
+
+    @Override
+    void recycleSingle(final ObjectsPool pool) {
+        Arrays.fill(nodes, null);
+        numChildren = 0;
+        own = 0;
+        epoch = 0;
+        objectsPool.put(ObjectsPool.ART_NODE_16, this);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    void resetEpochs() {
+        epoch = 0;
+        own = 0;
+        if (nodeLevel != 0) {
+            for (int i = 0; i < numChildren; i++) {
+                ((ArtNode<V>) nodes[i]).resetEpochs();
+            }
+        }
+    }
+
+    @Override
+    void markAllValuesOwned() {
+        if (nodeLevel == 0) {
+            own = (short) ((1 << numChildren) - 1);
+        }
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    void validateSnapshotState(final int maxEpoch) {
+        if (epoch < 0 || epoch > maxEpoch) {
+            throw new IllegalStateException("ArtNode16 epoch out of range: " + epoch + " > " + maxEpoch);
+        }
+        if (nodeLevel == 0) {
+            final int validMask = (1 << numChildren) - 1;
+            if (((own & 0xFFFF) & ~validMask) != 0) {
+                throw new IllegalStateException("ArtNode16 own bits set on empty slots: own=" + (own & 0xFFFF)
+                        + " numChildren=" + numChildren);
+            }
+        } else {
+            for (int i = 0; i < numChildren; i++) {
+                ((ArtNode<V>) nodes[i]).validateSnapshotState(maxEpoch);
+            }
+        }
     }
 
     @Override

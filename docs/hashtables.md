@@ -4,6 +4,8 @@
 
 - [`LongLongHashtable`](#longlonghashtable) — `long` → `long`, open addressing with linear probing
 - [`LongLongLL2Hashtable`](#longlongll2hashtable) — the same contract, resized in the background by a `MigrationService`
+- [`LongLongSnapshotHashtable`](#longlongsnapshothashtable) — experimental: a `LongLongHashtable` another thread reads as of
+  a moment, while the owner goes on writing
 - [`IntLongHashtable`](#intlonghashtable) — `int` → `long`, a `LongLongHashtable` under `int` keys
 - [`LongObjectHashtable`](#longobjecthashtable) — `long` → object, the keys and the values in two arrays
 - [`IntObjectHashtable`](#intobjecthashtable) — `int` → object, the same with the keys in an `int[]`: 8 bytes a slot
@@ -89,7 +91,8 @@ outside, prevents that. It is one for all tables of the JVM:
 ```
 
 The default is `0`, which keeps the slot order — and the iteration order — the same from run to run
-(replay, snapshots); `seed()` of any table reports the seed in use, to reproduce a random one. Being a
+(replay, snapshots; not in [`LongLongSnapshotHashtable`](#longlongsnapshothashtable), where it also depends on when the
+snapshots are merged); `seed()` of any table reports the seed in use, to reproduce a random one. Being a
 constant for the JIT, seed `0` costs nothing; any other seed adds 1-3 instructions per operation — a
 fraction of a nanosecond, +5..15% in a benchmark of back-to-back operations.
 
@@ -293,6 +296,109 @@ worker a core of its own.
   interrupts do not end them
 - `-Dexchange.hashtable.verify=true` runs a full integrity check after every migration —
   for debugging migration corruption only, it is expensive
+
+---
+
+## LongLongSnapshotHashtable
+
+Experimental. A `LongLongHashtable` whose owner can freeze its state at any moment and go on writing, while another
+thread reads the frozen state — to write a snapshot of the process to disk in the background, say. Taking a snapshot
+copies nothing: the table stops changing its array, puts the changes into a second, small table — the delta — and
+merges them back after the reader has closed the snapshot.
+
+```java
+import exchange.core2.collections.hashtable.LongLongSnapshotHashtable;
+
+final LongLongSnapshotHashtable table = LongLongSnapshotHashtable.builder()
+        .expectedSize(1_000_000)
+        .expectedDeltaSize(100_000)   // keys changed during one snapshot without a resize of the delta
+        .build();
+
+final LongLongSnapshotHashtable.Snapshot snapshot = table.snapshot(sequence);
+executor.execute(() -> {
+    try (snapshot) {
+        snapshot.forEach(output::write);   // the state as of the sequence, whatever the owner does now
+    }
+});
+table.put(42L, 1L);         // the owner goes on at once
+
+table.mergeIfReleased();    // later, where a pause is acceptable: true once the reader has closed the snapshot
+```
+
+Any number of threads may read a snapshot, but it is closed once, after the last read of all of them — not by a
+`try (snapshot)` in each. A read that a `close()` overtakes throws `IllegalStateException`; `forEach` does that at its
+end, so what it handed out counts only if it returned normally.
+
+**The next snapshot while the previous one is open.** There is one snapshot at a time, but `snapshot()` does not refuse:
+it waits on the owner thread until the reader has closed the previous one, merges the changes and takes the new
+snapshot, with every change made up to the call. The owner does no other work meanwhile, so shards that take a snapshot
+at the same command all take it, each with the state at that command; none is left without.
+
+- The wait is as long as the rest of the previous read. To see beforehand whether there will be one:
+  `isSnapshotActive() && !isSnapshotReleased()`.
+- The previous snapshot has to be closed by another thread. An owner that is to close it itself waits forever.
+- So does the owner if the reader is lost — a task dropped by `shutdownNow()`. Any thread may then `close()` the
+  snapshot, and the owner goes on. A reader still at work gets `IllegalStateException`: throw away what it has written.
+- For several snapshots open at once: [`LongSnapshotRecordTable`](records.md#longsnapshotrecordtable).
+
+**Iteration order — with replay and replicas in mind.** `forEach`, the streams and `toString` follow the slots, and a
+merge puts the changed keys into the array in the order of the delta, not in the order of the operations. So the order
+depends on *when* the merge runs, and so does `capacity()` (a burst of keys added and removed within one snapshot never
+reaches the array). If `mergeIfReleased()` is polled, that moment is the timing of the reader thread: the same
+operations give the same entries, but another order from run to run and from replica to replica — with seed `0` too,
+unlike the other tables. Where the order matters (a state hash, snapshot files compared byte by byte), do not poll:
+leave the merge to the next `snapshot()`, which comes at a sequence the operations define, whenever the readers close.
+The delta then holds the changes of the whole time between two snapshots. Or do not depend on the order.
+
+**Cost**
+
+| Operation | Cost |
+|---|---|
+| any operation, no snapshot active | that of `LongLongHashtable` and a check for a snapshot |
+| `get`, `containsKey`, `getOrDefault`, `put`, `remove`... while one is active | a probe of the delta, then, for a key not in it, of the table |
+| a key changed for the first time during the snapshot | may double the delta on the calling thread: `expectedDeltaSize` prevents that, `ensureCapacity` does not |
+| `snapshot()` | O(1); with the previous snapshot not merged yet — a merge, and before it a wait, if that one is still open |
+| `mergeIfReleased()` | a pause: a walk over the slots of the delta and a `put` or `remove` in the table per changed key; a rehash of the table if it has to grow; a `clear` of its array after a `clear()` during the snapshot |
+| `ensureCapacity` while a snapshot is active | the check of the argument; the rehash comes with the merge |
+
+**Measured** — `LongLongSnapshotHashtableJmh`; AWS m8azn.xlarge (AMD EPYC 9R05, Zen 5, 5 GHz; no isolated cores),
+JDK 27, 2 forks of 5 one-second iterations, random keys. Means, ns per operation:
+
+| | 10 000 entries | 1 000 000 entries |
+|---|---:|---:|
+| `get`, `LongLongHashtable` | 2.4 | 10.6 |
+| `get`, no snapshot active | 2.4 | 12.0 |
+| `get` during a snapshot, 1000 keys in the delta | 4.9 | 21.3 |
+| `get` during a snapshot, 100 000 keys in the delta | | 27.6 |
+| `put` of a present key, `LongLongHashtable` | 2.7 | 12.1 |
+| `put` of a present key, no snapshot active | 2.9 | 12.3 |
+| `put` during a snapshot, over the 1000 keys in the delta | 3.0 | 3.0 |
+| `snapshot()`, `close()` and a merge with no changes | 8.7 | 8.7 |
+
+The pause of one `mergeIfReleased()`, updated keys, no growth of the table (the maximum includes the timer ticks of
+cores that are not isolated; the values include the clock, which goes in steps of 10 ns: for one key an upper bound):
+
+| Entries | Keys in the delta | p50 | p99 | max |
+|---:|---:|---:|---:|---:|
+| 10 000 | 1 | 40 ns | 60 ns | 5.3 µs |
+| 10 000 | 1000 | 9.9 µs | 13 µs | 32 µs |
+| 1 000 000 | 1 | 40 ns | 70 ns | 11 µs |
+| 1 000 000 | 1000 | 12 µs | 17 µs | 28 µs |
+| 1 000 000 | 100 000 | 1.6 ms | 2.0 ms | 2.6 ms |
+
+Spread over the writes, with 1 000 000 entries and a snapshot and a merge every 100 000 writes (`writePeriodicMerge`):
+1000 different keys in turn — 3.2 ns per write against 2.5 without snapshots; 100 000 different keys, each changed once
+per snapshot — 23 ns against 3.7.
+
+**Notes**
+- same key/value rules, `missingValue`, hash seed, `maxCapacity` / `fixedCapacity` / `maxLoad` as `LongLongHashtable`;
+  the limits are of the entries the owner sees, the delta is not a part of them
+- the delta takes 17 bytes a slot. It is kept for the next snapshot; one left too large by a burst is replaced after
+  8 merges in a row that used less than 1/16 of it, but never by one smaller than `expectedDeltaSize` asks for
+- a snapshot that is never closed keeps the delta growing, and the next `snapshot()` waiting
+- an allocation that fails, in a `put` or in a merge, changes nothing: the table goes on, and the next merge tries again
+- for records of several fields, or several snapshots at once, with no merge, but with copies of the shards written to:
+  [`LongSnapshotRecordTable`](records.md#longsnapshotrecordtable)
 
 ---
 
@@ -515,6 +621,82 @@ operation, 10k / 1M / 10M keys, the machine and the runs of `LongObjectHashtable
   [defaults](#load-factors) the table of 10k keys is the one of the 2× column.
 - No allocation per operation given the halves (`-prof gc`, ~0 B/op); given a `UUID`, below 0.5 B/op — the
   `new UUID` of the caller is scalar-replaced but for a few calls.
+
+---
+
+## UuidObjectSnapshotHashtable
+
+Experimental. Single-writer `UUID` → mutable object hashtable with non-blocking, multi-version point-in-time snapshots
+and no merge pause. Built on the same flat layout as [`UuidObjectHashtable`](#uuidobjecthashtable) (keys of two longs
+and an `Object[]` of values), with page-level copy-on-write on the table arrays and copy-on-edit on the mutable
+values.
+
+```java
+import exchange.core2.collections.hashtable.SnapshotValues;
+import exchange.core2.collections.hashtable.UuidObjectSnapshotHashtable;
+
+// GC mode (no retired queue): pass a UnaryOperator<V> copier
+final var profiles = UuidObjectSnapshotHashtable.builder(UserProfile::deepCopy)
+        .expectedSize(1_000_000)
+        .pageSize(32)                         // 16, 32 (default), or 64 slots per COW page
+        .build();
+
+// Pool mode (explicit, no reflection): pass SnapshotValues<V> or call .releaser(...)
+final var pooled = UuidObjectSnapshotHashtable.builder(profilePool)
+        .expectedSize(1_000_000)
+        .build();
+
+profiles.putIfAbsent(hi, lo, profile);        // inserts if absent; existing return value is read-only
+final var readOnly = profiles.get(hi, lo);    // read-only: never mutate
+final var writable = profiles.edit(hi, lo);   // copies once per key per snapshot; valid only until next snapshot()
+writable.addBalance(100);
+
+final var snap = profiles.snapshot(sequence); // never refuses, never waits; several snapshots may be open at once
+executor.execute(() -> {
+    try (snap) {
+        snap.forEach((h, l, p) -> out.write(h, l, p));
+    }
+});
+
+profiles.delete(hi, lo);                      // fast removal: never copies, disposes when safe
+final var taken = profiles.remove(hi, lo);    // slow removal: returns a detached copy if an open snapshot sees it
+pooled.reclaim(64);                           // pool mode only: releases up to 64 retired values safely
+```
+
+**Ownership rules**
+- `get`, `getOrDefault`, and `putIfAbsent` (when the key is already present) return a **read-only** reference. Never
+  mutate it — not even before calling `set(key, sameInstance)`, because setting the exact instance already stored under
+  the key is a no-op and would silently corrupt open snapshots.
+- `edit` and `editOrCreate` return a writable instance that may be mutated **only until the next `snapshot()`**. After
+  taking a new snapshot, call `edit` again before mutating. Repeated `edit` calls on the same key before the next
+  snapshot return the same instance without copying again.
+- `set` and `putIfAbsent` (when absent) transfer ownership of the supplied object to the table. `delete` removes
+  without copying and disposes of the value once no open snapshot can see it; `remove` transfers a writable copy (or
+  the instance itself if no open snapshot sees it) back to the caller.
+- **Verification mode (for tests):** `.verifyWith(UserProfile::stateHash)` hashes every value at `snapshot()` and
+  validates it on `snap.forEach` / `snap.get`, throwing `IllegalStateException` with the offending UUID key if a value
+  was mutated without calling `edit` (or after a subsequent `snapshot()`).
+
+**How it works and costs**
+- **Pages:** slots are grouped into pages of 16, 32 or 64. Before the first write to a page after a snapshot, the
+  owner publishes a copy of that page's keys and references into the newest snapshot's page directory. Readers read live
+  arrays directly when a page has not been saved and re-check the page directory after an acquire fence; `snapshot.get`,
+  `containsKey` and `forEach` never block the owner and never return torn state.
+- **Multiple snapshots and order:** `snapshot(sequence)` allocates a page directory (one reference per page) and never
+  refuses or waits. Iteration order is always the slot order of the live table at the moment of the snapshot — it
+  depends solely on owner operations and never on reader speed (safe for deterministic replay and replicas).
+- **Closing and memory:** `snap.close()` is idempotent, must be called once after the last read of all reader threads,
+  and immediately clears the snapshot's internal references so holding a closed `Snapshot` does not retain table arrays
+  or saved pages. A read overtaken by `close()` throws `IllegalStateException`; in `forEach`, entries handed to the
+  consumer count only if `forEach` returns normally. Dropped snapshots count as ended once garbage-collected.
+- **Pool mode:** configured explicitly via `builder(SnapshotValues)` or `.releaser(Consumer)` (no reflection,
+  Native-Image safe). Retired objects live in a zero-wrapper ring buffer and are released in bounded chunks via
+  `reclaim(max)`. Values unseen by any open snapshot (for example after a newer snapshot closes while an older one
+  stays open) are mutated in place without copying and released directly without retiring.
+- **Failure safety:** an `OutOfMemoryError` or an exception from `copier` leaves the table unchanged; `clear()`
+  finishes clearing the table completely before invoking `releaser`.
+- **Benchmarks:** `UuidObjectSnapshotHashtableJmh` compares `UuidObjectHashtable` and `UuidObjectSnapshotHashtable`
+  across page sizes 16, 32 and 64, including a background reader thread (`editWithReader`).
 
 ---
 
