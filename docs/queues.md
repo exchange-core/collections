@@ -150,6 +150,24 @@ primitive arrays (28 bytes per allocated heap slot). Each indexed record holds a
 (24 bytes per record before page rounding). Comparing children only reads heap arrays. Moving an event
 updates its indexed position by handle. Single-threaded.
 
+`readEvent(id, consumer)` reads the time and priority in one ID lookup, returning false for an absent ID.
+`forEach(consumer)` visits every live event in heap layout order. Keep the queue stable during the walk.
+
+```java
+events.writeSnapshot(output);  // DataOutput, such as a DataOutputStream
+final var restored = LongIndexedEventQueue.readFixedSnapshot(input, 100_000);  // DataInput
+```
+
+Snapshots preserve event IDs, deadlines, priorities, insertion order and the last issued sequence.
+Restoring rebuilds the ID index and keeps the exact order for equal deadlines and priorities, including
+after future insertions or reschedules. `readFixedSnapshot` preallocates the selected fixed capacity.
+`readSnapshot(input, maxEvents)` bounds the input count and restores a growing queue. Both reject malformed
+or truncated snapshots with `IOException`.
+
+The versioned binary format uses 16 bytes for the header and 28 bytes per live event. Writing is linear
+in the event count and runs on the caller's thread. Restore also builds a temporary sequence index to
+check for duplicates. The caller owns the input and output streams.
+
 `LongIndexedEventQueueJmh` compares cancel-and-schedule, reschedule and draining 64 simultaneous deadlines
 against a `TreeSet` with an ID index. The burst benchmark reports time per removed event.
 

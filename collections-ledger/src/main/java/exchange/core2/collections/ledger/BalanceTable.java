@@ -340,7 +340,7 @@ public final class BalanceTable {
         final int pos = position(ref);
         final long available = balances.getValue(pos, AVAILABLE);
         final long reserved = balances.getValue(pos, RESERVED);
-        final int status = check(available, availableDelta, reserved, reservedDelta);
+        final int status = checkPosting(available, availableDelta, reserved, reservedDelta);
         if (status == OK) {
             balances.setValue(pos, AVAILABLE, available + availableDelta);
             balances.setValue(pos, RESERVED, reserved + reservedDelta);
@@ -348,7 +348,7 @@ public final class BalanceTable {
         return status;
     }
 
-    private static int postToNone(long availableDelta, long reservedDelta) {
+    static int postToNone(long availableDelta, long reservedDelta) {
         if (availableDelta < 0) {
             return INSUFFICIENT_AVAILABLE;
         }
@@ -361,7 +361,7 @@ public final class BalanceTable {
     /**
      * @return the status of adding the deltas: an overflow first, then an amount below 0
      */
-    private static int check(long available, long availableDelta, long reserved, long reservedDelta) {
+    static int checkPosting(long available, long availableDelta, long reserved, long reservedDelta) {
         final long newAvailable = available + availableDelta;
         final long newReserved = reserved + reservedDelta;
         if (((available ^ newAvailable) & (availableDelta ^ newAvailable)) < 0
@@ -472,7 +472,7 @@ public final class BalanceTable {
         }
         final long available = balances.getValue(pos, AVAILABLE);
         final long reserved = balances.getValue(pos, RESERVED);
-        final int status = check(available, availableDelta, reserved, reservedDelta);
+        final int status = checkPosting(available, availableDelta, reserved, reservedDelta);
         if (status != OK) {
             return status;
         }

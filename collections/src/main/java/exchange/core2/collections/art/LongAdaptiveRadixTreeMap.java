@@ -59,7 +59,7 @@ public final class LongAdaptiveRadixTreeMap<V> {
 
     private ArtNode<V> root = null;
 
-    private final ObjectsPool objectsPool;
+    final ObjectsPool objectsPool;
 
     private int size = 0;
 
@@ -421,7 +421,7 @@ public final class LongAdaptiveRadixTreeMap<V> {
      */
     public void clear() {
         if (root != null) {
-            root.recycle();
+            root.recycle(objectsPool);
             root = null;
         }
         size = 0;
@@ -898,6 +898,11 @@ public final class LongAdaptiveRadixTreeMap<V> {
             this.expectedModCount = map.modCount;
         }
 
+        /** Package-private detached path cursor reused by {@link LongAdaptiveRadixTreeSnapshotMap}. */
+        Cursor() {
+            this.map = null;
+        }
+
         /**
          * @return true if the cursor is at a key
          * @throws ConcurrentModificationException after a change of the key set, as the other calls: false would end a
@@ -961,6 +966,70 @@ public final class LongAdaptiveRadixTreeMap<V> {
         /** @return false at the end - the cursor is then not positioned */
         public boolean next() {
             checkModCount();
+            return nextRaw();
+        }
+
+        /** @return false at the beginning - the cursor is then not positioned */
+        public boolean prev() {
+            checkModCount();
+            return prevRaw();
+        }
+
+        /**
+         * @return the key the cursor is at
+         * @throws NoSuchElementException if the cursor is not positioned
+         */
+        public long key() {
+            checkPosition();
+            return rawKey();
+        }
+
+        /**
+         * @return the value of the key the cursor is at
+         * @throws NoSuchElementException if the cursor is not positioned
+         */
+        public V value() {
+            checkPosition();
+            return rawValue();
+        }
+
+        /**
+         * Removes the key the cursor is at and moves to the next one above - a seek, one descent.
+         *
+         * @return the removed value
+         */
+        public V remove() {
+            final long key = key();
+            final V removed = map.remove(key);
+            seekCeiling(key);
+            return removed;
+        }
+
+        /* Package-private raw path operations shared with LongAdaptiveRadixTreeSnapshotMap */
+
+        void resetPath() {
+            depth = 0;
+            top = null;
+        }
+
+        boolean hasTop() {
+            return top != null;
+        }
+
+        long rawKey() {
+            return topIsLeaf
+                    ? flipSignBit(topKey)
+                    : flipSignBit((topKey & -256L) | (topSlot & 0xFF));
+        }
+
+        @SuppressWarnings("unchecked")
+        V rawValue() {
+            return topIsLeaf
+                    ? ((ArtLeaf<V>) top).value
+                    : (V) top.childAtSlot(topSlot);
+        }
+
+        boolean nextRaw() {
             final ArtNode<V> node = top;
             if (node == null) {
                 return false;
@@ -978,9 +1047,7 @@ public final class LongAdaptiveRadixTreeMap<V> {
             return ascend(true);
         }
 
-        /** @return false at the beginning - the cursor is then not positioned */
-        public boolean prev() {
-            checkModCount();
+        boolean prevRaw() {
             final ArtNode<V> node = top;
             if (node == null) {
                 return false;
@@ -995,41 +1062,6 @@ public final class LongAdaptiveRadixTreeMap<V> {
                 }
             }
             return ascend(false);
-        }
-
-        /**
-         * @return the key the cursor is at
-         * @throws NoSuchElementException if the cursor is not positioned
-         */
-        public long key() {
-            checkPosition();
-            return topIsLeaf
-                    ? flipSignBit(topKey)
-                    : flipSignBit((topKey & -256L) | (topSlot & 0xFF));
-        }
-
-        /**
-         * @return the value of the key the cursor is at
-         * @throws NoSuchElementException if the cursor is not positioned
-         */
-        @SuppressWarnings("unchecked")
-        public V value() {
-            checkPosition();
-            return topIsLeaf
-                    ? ((ArtLeaf<V>) top).value
-                    : (V) top.childAtSlot(topSlot);
-        }
-
-        /**
-         * Removes the key the cursor is at and moves to the next one above - a seek, one descent.
-         *
-         * @return the removed value
-         */
-        public V remove() {
-            final long key = key();
-            final V removed = map.remove(key);
-            seekCeiling(key);
-            return removed;
         }
 
         /** the node of the current key is done: up to the first ancestor with a child on that side, then down */
