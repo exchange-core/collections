@@ -2,32 +2,12 @@
 
 ## Unreleased
 
-### Added
+## 0.9.0 (2026-12-07)
 
-- **`LongIndexedEventQueue`** can read events by ID, visit all live events, and write and restore versioned
-  snapshots that preserve order among equal deadlines and priorities.
-- **`LongAdaptiveRadixTreeSnapshotMap`** (`collections`), experimental: a sorted `long` → mutable object Adaptive
-  Radix Tree with O(1), non-blocking, multi-version point-in-time snapshots and zero merge pause. Uses bottom-up path
-  copying over the ART nodes with automatic bounded node reclamation back to `ObjectsPool`, copy-on-edit for mutable
-  values (explicit GC or pool mode via `SnapshotValues`, matching `UuidObjectSnapshotHashtable`), signed key order for
-  snapshot reads and cursors (`SnapshotCursor`), re-seeking live `forEach*` and `Cursor`, and a `verifyWith` test mode:
-  see [the docs](docs/art.md#longadaptiveradixtreesnapshotmap).
-- **`LongLongSnapshotHashtable`** (`collections`), experimental: a `LongLongHashtable` that another thread can read as
-  of a moment while the owner goes on writing. `snapshot()` copies nothing; the changes made during the snapshot go
-  into a delta, and `mergeIfReleased()` puts them into the table after the reader has closed the snapshot. That merge
-  is a pause on the owner thread: 12 us for 1000 changed keys, 1.6 ms for 100 000, in a table of 1M entries (median,
-  AMD EPYC 9R05). One snapshot at a time: the next `snapshot()` waits until the reader has closed the previous one. The
-  iteration order depends on when the merge runs, with hash seed `0` too: see
-  [the docs](docs/hashtables.md#longlongsnapshothashtable) before relying on it in replay or replicas.
-- **`AccountBalances`** (`collections-ledger`) keeps one account's currencies in a compact primitive array.
-  Currencies open and close explicitly and can be visited in opening order. Supports checked postings,
-  reusable atomic batches and an optional fixed currency count limit.
-
-## 0.9.0 (2026-12-02)
-
-A new name: `collections-core` is `collections`. `collections-orderbook` and `collections-ledger` come with it,
-depending on the new name. No changes in the code since 0.8.1 (0.8.0 for the other two).
-`collections-affinity` has no changes and stays at 0.7.0.
+`collections-core` is `collections` again, and three experimental collections that another thread reads as of a
+moment while the owner goes on writing. Published: `collections`, `collections-ledger` (`AccountBalances`) and
+`collections-orderbook` - no changes in its code, it depends on the new name. `collections-affinity` has no changes
+and stays at 0.7.0.
 
 ### Breaking changes
 
@@ -60,6 +40,34 @@ depending on the new name. No changes in the code since 0.8.1 (0.8.0 for the oth
   them. `getHigherValue` / `getLowerValue` are `higherValue` / `lowerValue`, `getOrInsert` is `computeIfAbsent`,
   `size(limit)` is `Math.min(size(), limit)`. The details are in [0.6.0](#060) and
   [0.8.0](#080-2026-11-24).
+
+### Added
+
+- **`LongIndexedEventQueue`** (`collections`) can read events by ID, visit all live events, and write and restore versioned
+  snapshots that preserve order among equal deadlines and priorities.
+- **`LongAdaptiveRadixTreeSnapshotMap`** (`collections`), experimental: a sorted `long` → mutable object Adaptive
+  Radix Tree with O(1), non-blocking, multi-version point-in-time snapshots and zero merge pause. Uses bottom-up path
+  copying over the ART nodes with automatic bounded node reclamation back to `ObjectsPool`, copy-on-edit for mutable
+  values (explicit GC or pool mode via `SnapshotValues`, matching `UuidObjectSnapshotHashtable`), signed key order for
+  snapshot reads and cursors (`SnapshotCursor`), re-seeking live `forEach*` and `Cursor`, and a `verifyWith` test mode:
+  see [the docs](docs/art.md#longadaptiveradixtreesnapshotmap).
+- **`LongLongSnapshotHashtable`** (`collections`), experimental: a `LongLongHashtable` that another thread can read as
+  of a moment while the owner goes on writing. `snapshot()` copies nothing; the changes made during the snapshot go
+  into a delta, and `mergeIfReleased()` puts them into the table after the reader has closed the snapshot. That merge
+  is a pause on the owner thread: 12 us for 1000 changed keys, 1.6 ms for 100 000, in a table of 1M entries (median,
+  AMD EPYC 9R05). One snapshot at a time: the next `snapshot()` waits until the reader has closed the previous one. The
+  iteration order depends on when the merge runs, with hash seed `0` too: see
+  [the docs](docs/hashtables.md#longlongsnapshothashtable) before relying on it in replay or replicas.
+- **`UuidObjectSnapshotHashtable`** (`collections`), experimental: UUID → mutable object with point-in-time
+  snapshots that never block or wait and leave no merge pause. Before the first write to a page of slots after a
+  snapshot the owner saves the page for the readers, and a value an open snapshot sees is copied once on `edit`;
+  `get` costs the same with a snapshot open. Several snapshots may be open at once, the iteration order does not
+  depend on the readers. Old values go to the GC or back to a pool (`SnapshotValues`). A reference from `get` is
+  read only, one from `edit` may be changed until the next `snapshot()`: see
+  [the docs](docs/hashtables.md#uuidobjectsnapshothashtable).
+- **`AccountBalances`** (`collections-ledger`) keeps one account's currencies in a compact primitive array.
+  Currencies open and close explicitly and can be visited in opening order. Supports checked postings,
+  reusable atomic batches and an optional fixed currency count limit.
 
 ## 0.8.1 (2026-11-26)
 
