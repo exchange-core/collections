@@ -109,14 +109,15 @@ mvn clean install
 | Class | Use for | Type | Keys → values | Since |
 |---|---|---|---|---|
 | [`LongAdaptiveRadixTreeMap`](docs/art.md#longadaptiveradixtreemap) | a sorted map: price levels, stop orders, top-N walks | Adaptive Radix Tree (ART) | `long` → object | 0.5.0 |
-| [`LongAdaptiveRadixTreeSnapshotMap`](docs/art.md#longadaptiveradixtreesnapshotmap) (experimental) | sorted `long` → mutable object map with O(1) multi-version snapshots read concurrently in key order | copy-on-write ART with pooled nodes | `long` → mutable object | Unreleased |
+| [`LongAdaptiveRadixTreeSnapshotMap`](docs/art.md#longadaptiveradixtreesnapshotmap) (experimental) | sorted `long` → mutable object map with O(1) multi-version snapshots read concurrently in key order | copy-on-write ART with pooled nodes | `long` → mutable object | 0.9.0 |
 | [`LongLongHashtable`](docs/hashtables.md#longlonghashtable) | `long` → `long` lookups: ids, handles, counters | open-addressing hashtable | `long` → `long` | 0.6.0 |
 | [`LongLongLL2Hashtable`](docs/hashtables.md#longlongll2hashtable) | the same, where a large table must grow without pausing the thread (below 8200 entries, by default, it resizes synchronously) | hashtable, async resizing | `long` → `long` | 0.6.0 |
-| [`LongLongSnapshotHashtable`](docs/hashtables.md#longlongsnapshothashtable) (experimental) | `long` → `long` lookups in a table that another thread serializes as of a moment while the owner goes on | `LongLongHashtable` and a delta, merged after the snapshot | `long` → `long` | Unreleased |
+| [`LongLongSnapshotHashtable`](docs/hashtables.md#longlongsnapshothashtable) (experimental) | `long` → `long` lookups in a table that another thread serializes as of a moment while the owner goes on | `LongLongHashtable` and a delta, merged after the snapshot | `long` → `long` | 0.9.0 |
 | [`IntLongHashtable`](docs/hashtables.md#intlonghashtable) | `int` keys: symbols, currencies | `LongLongHashtable` under `int` keys | `int` → `long` | 0.8.0 |
 | [`LongObjectHashtable`](docs/hashtables.md#longobjecthashtable) | objects by `long` id: orders, accounts | open-addressing hashtable, keys and values in two arrays | `long` → object | 0.8.0 |
 | [`IntObjectHashtable`](docs/hashtables.md#intobjecthashtable) | objects by `int` id: instruments, users | open-addressing hashtable, `int` keys and values in two arrays | `int` → object | 0.8.1 |
 | [`UuidObjectHashtable`](docs/hashtables.md#uuidobjecthashtable) | objects by UUID, as two longs or a `UUID` | open-addressing hashtable, keys and values in two arrays | UUID → object | 0.8.0 |
+| [`UuidObjectSnapshotHashtable`](docs/hashtables.md#uuidobjectsnapshothashtable) (experimental) | objects by UUID that another thread serializes as of a moment while the owner goes on: profiles, accounts | hashtable with copy-on-write pages and copy-on-edit values | UUID → mutable object | 0.9.0 |
 | [`RecordStore`](docs/records.md#recordstore) | several fields of one thing, reached by a handle kept elsewhere | paged records by handle | handle → `long` fields | 0.8.0 |
 | [`LongRecordTable`](docs/records.md#longrecordtable) | records under keys, handles that stay valid | hashtable index + records | `long` → `long` fields | 0.8.0 |
 | [`LongTupleHashtable`](docs/records.md#longtuplehashtable) | keys of several longs: (account, currency), a UUID | open-addressing hashtable | `long`s → `long`s, fixed widths | 0.8.0 |
@@ -128,13 +129,14 @@ mvn clean install
 | [`LongRollingWindow`](docs/price-and-time.md#longrollingwindow) | rate limits, sums over the last span of time | ring of timed deltas | time, delta: `long` | 0.8.0 |
 | [`LongTimeSeries`](docs/price-and-time.md#longtimeseries) | backtests: as-of lookups, several series replayed in time order | append-only time series | time → `long` | 0.8.0 |
 | [`ObjectsPool`](docs/art.md#objectspool) | objects used again instead of allocated: ART nodes, orders | object pool | – | 0.5.0 |
-| [`AccountBalances`](docs/ledger.md#accountbalances) | all open currencies of one account | contiguous primitive array | currency → available and reserved amounts | Unreleased |
+| [`AccountBalances`](docs/ledger.md#accountbalances) | all open currencies of one account | contiguous primitive array | currency → available and reserved amounts | 0.9.0 |
 
 ## Documentation
 
 - [Adaptive Radix Tree](docs/art.md) — `LongAdaptiveRadixTreeMap`, `LongAdaptiveRadixTreeSnapshotMap`, `ObjectsPool`
 - [Hashtables](docs/hashtables.md) — `LongLongHashtable`, `LongLongLL2Hashtable` and its `MigrationService`,
-  `LongLongSnapshotHashtable`, `IntLongHashtable`, `LongObjectHashtable`, `IntObjectHashtable`, `UuidObjectHashtable`
+  `LongLongSnapshotHashtable`, `IntLongHashtable`, `LongObjectHashtable`, `IntObjectHashtable`, `UuidObjectHashtable`,
+  `UuidObjectSnapshotHashtable`
 - [Records](docs/records.md) — `RecordStore`, `LongRecordTable`, `LongTupleHashtable`, `LongSnapshotRecordTable`
 - [Queues](docs/queues.md) — `LongIndexedFifoQueues`, `LongIndexedEventQueue`, `LongSequenceBuffer`
 - [Price ladder and time windows](docs/price-and-time.md) — `LongPriceLadder`, `LongRollingWindow`, `LongTimeSeries`
