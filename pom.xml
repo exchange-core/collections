@@ -9,8 +9,6 @@
 
     <modules>
         <module>collections</module>
-        <!-- the old name of collections, published once with 0.9.0 - to be removed after it -->
-        <module>collections-core-relocation</module>
         <module>collections-affinity</module>
         <module>collections-orderbook</module>
         <module>collections-ledger</module>
@@ -201,8 +199,8 @@
         <maven.gpg.plugin.version>3.2.8</maven.gpg.plugin.version>
         <japicmp.plugin.version>0.23.1</japicmp.plugin.version>
         <!-- the last release of the published modules: api-check compares them with it. A module released
-             apart from the others has a baseline of its own: collections 0.8.1, collections-affinity 0.7.0 -->
-        <api.baseline.version>0.8.0</api.baseline.version>
+             apart from the others has a baseline of its own: collections-affinity 0.7.0 -->
+        <api.baseline.version>0.9.0</api.baseline.version>
         <!-- the name of the module in that release: another one only for a module renamed since -->
         <api.baseline.artifactId>${project.artifactId}</api.baseline.artifactId>
         <!-- the modules a release publishes, given to release:perform: empty - all of them; a list -
