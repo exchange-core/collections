@@ -4,6 +4,8 @@
 
 ### Added
 
+- **`LongIndexedEventQueue`** can read events by ID, visit all live events, and write and restore versioned
+  snapshots that preserve order among equal deadlines and priorities.
 - **`LongAdaptiveRadixTreeSnapshotMap`** (`collections`), experimental: a sorted `long` → mutable object Adaptive
   Radix Tree with O(1), non-blocking, multi-version point-in-time snapshots and zero merge pause. Uses bottom-up path
   copying over the ART nodes with automatic bounded node reclamation back to `ObjectsPool`, copy-on-edit for mutable

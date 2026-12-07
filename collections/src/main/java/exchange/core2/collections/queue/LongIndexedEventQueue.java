@@ -1,10 +1,15 @@
 package exchange.core2.collections.queue;
 
+import exchange.core2.collections.hashtable.LongLongHashtable;
 import exchange.core2.collections.hashtable.LongRecordTable;
 import exchange.core2.collections.records.RecordStore;
 
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 
 /**
  * Events ordered by signed time, then signed priority (smaller first), then insertion order.
@@ -18,6 +23,7 @@ import java.util.NoSuchElementException;
  */
 public final class LongIndexedEventQueue {
 
+    private static final int SNAPSHOT_FORMAT = 0x4c455131; // LEQ1
     // One-based positions leave zero available to identify a newly allocated ID record.
     private static final int POSITION = 0;
     private final LongRecordTable events;
@@ -213,6 +219,118 @@ public final class LongIndexedEventQueue {
 
     public boolean containsId(long id) {
         return events.containsKey(id);
+    }
+
+    @FunctionalInterface
+    public interface EventConsumer {
+        void accept(long id, long time, int priority);
+    }
+
+    /** Passes the scheduled parameters to the consumer with one ID lookup. Returns false if absent. */
+    public boolean readEvent(long id, EventConsumer consumer) {
+        Objects.requireNonNull(consumer);
+        final long event = events.find(id);
+        if (event == LongRecordTable.NO_RECORD) {
+            return false;
+        }
+        final int pos = (int) events.get(event, POSITION) - 1;
+        consumer.accept(id, times[pos], priorities[pos]);
+        return true;
+    }
+
+    /** Visits all events in heap layout order. The consumer must not mutate the queue during the walk. */
+    public void forEach(EventConsumer consumer) {
+        Objects.requireNonNull(consumer);
+        final int size = events.size();
+        for (int i = 0; i < size; i++) {
+            consumer.accept(events.keyOf(heap[i]), times[i], priorities[i]);
+        }
+    }
+
+    /**
+     * Writes a point-in-time snapshot in linear time. Format LEQ1 is an int format identifier
+     * (0x4c455131), an int event count, the last issued insertion sequence as a long, then each
+     * live heap slot as (long ID, long time, int priority, long insertion sequence).
+     * The caller owns the output and must keep the queue stable during the write.
+     *
+     * @throws IOException if the output fails, possibly after writing a prefix
+     */
+    public void writeSnapshot(DataOutput out) throws IOException {
+        final int size = events.size();
+        out.writeInt(SNAPSHOT_FORMAT);
+        out.writeInt(size);
+        out.writeLong(sequence);
+        for (int i = 0; i < size; i++) {
+            out.writeLong(events.keyOf(heap[i]));
+            out.writeLong(times[i]);
+            out.writeInt(priorities[i]);
+            out.writeLong(sequences[i]);
+        }
+    }
+
+    /**
+     * Restores a growing queue preallocated for the saved event count. maxEvents bounds the number
+     * of events accepted from the input. The restored queue can subsequently grow.
+     *
+     * @throws IOException if the snapshot is invalid, exceeds maxEvents, or the input fails
+     */
+    public static LongIndexedEventQueue readSnapshot(DataInput in, int maxEvents) throws IOException {
+        return readSnapshot(in, maxEvents, false);
+    }
+
+    /**
+     * Restores a queue with exactly capacity slots, refusing snapshots with more live events.
+     *
+     * @throws IOException if the snapshot is invalid, exceeds capacity, or the input fails
+     */
+    public static LongIndexedEventQueue readFixedSnapshot(DataInput in, int capacity) throws IOException {
+        return readSnapshot(in, capacity, true);
+    }
+
+    private static LongIndexedEventQueue readSnapshot(DataInput in, int limit, boolean fixed) throws IOException {
+        if (limit < 0) {
+            throw new IllegalArgumentException("negative event limit");
+        }
+        if (in.readInt() != SNAPSHOT_FORMAT) {
+            throw new IOException("unrecognized event queue snapshot format");
+        }
+        final int size = in.readInt();
+        if (size < 0 || size > limit) {
+            throw new IOException("invalid event count: " + size + " (limit " + limit + ")");
+        }
+        final long sequence = in.readLong();
+        if (sequence < size || (size == 0 && sequence != 0)) {
+            throw new IOException("invalid last insertion sequence: " + sequence);
+        }
+        final LongIndexedEventQueue queue;
+        try {
+            queue = new LongIndexedEventQueue(fixed ? limit : size, fixed);
+        } catch (IllegalArgumentException invalidCapacity) {
+            if (fixed) {
+                throw invalidCapacity;
+            }
+            throw new IOException("unsupported snapshot size: " + size, invalidCapacity);
+        }
+        final var seenSequences = new LongLongHashtable(size);
+        for (int i = 0; i < size; i++) {
+            final long id = in.readLong();
+            final long time = in.readLong();
+            final int priority = in.readInt();
+            final long order = in.readLong();
+            if (order <= 0 || order > sequence || seenSequences.putIfAbsent(order, 1L) != 0L) {
+                throw new IOException("invalid or duplicate insertion sequence in event " + i);
+            }
+            if (i > 0 && queue.before(time, priority, order, (i - 1) >>> 2)) {
+                throw new IOException("invalid heap order in event " + i);
+            }
+            final long event = queue.events.getOrCreate(id);
+            if (queue.events.get(event, POSITION) != 0) {
+                throw new IOException("duplicate ID in event " + i + ": " + id);
+            }
+            queue.place(i, event, time, priority, order);
+        }
+        queue.sequence = sequence;
+        return queue;
     }
 
     public int size() {
