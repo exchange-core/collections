@@ -15,20 +15,23 @@ public class RandomDataSetsProvider {
 
     final private BlockingQueue<long[]> queue = new LinkedBlockingQueue<>(2);
 
+    private final ScheduledExecutorService executor;
+
     public static RandomDataSetsProvider create() {
-        final RandomDataSetsProvider provider = new RandomDataSetsProvider();
         final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+        final RandomDataSetsProvider provider = new RandomDataSetsProvider(executor);
         executor
             .scheduleWithFixedDelay(provider::generate, 1, 1, TimeUnit.MILLISECONDS);
         return provider;
     }
 
-    private RandomDataSetsProvider() {
-
+    private RandomDataSetsProvider(final ScheduledExecutorService executor) {
+        this.executor = executor;
     }
 
     public void stop() {
-        //TODO
+        executor.shutdownNow();
+        queue.clear();
     }
 
     private void generate() {
