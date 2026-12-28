@@ -140,5 +140,20 @@ public final class L2MarketData {
 
     }
 
-    // TODO hashcode
+    @Override
+    public int hashCode() {
+        int result = 31 * askSize + bidSize;
+
+        for (int i = 0; i < askSize; i++) {
+            result = 31 * result + Long.hashCode(askPrices[i]);
+            result = 31 * result + Long.hashCode(askVolumes[i]);
+            result = 31 * result + Long.hashCode(askOrders[i]);
+        }
+        for (int i = 0; i < bidSize; i++) {
+            result = 31 * result + Long.hashCode(bidPrices[i]);
+            result = 31 * result + Long.hashCode(bidVolumes[i]);
+            result = 31 * result + Long.hashCode(bidOrders[i]);
+        }
+        return result;
+    }
 }
