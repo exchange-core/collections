@@ -105,6 +105,7 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
             eventsHelper.attachRejectEvent(price, price, size - filledSize);
             log.warn("duplicate order id: {}", newOrderId);
+            return;
         }
 
         final long uid = buffer.getLong(offset + PLACE_OFFSET_UID);
