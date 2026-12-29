@@ -374,6 +374,53 @@ public class LongLongLL2HashtableMigrationInterleavingTest {
     }
 
     /**
+     * While a stalled migrator holds up the switch, all entries go into the new array and no resize can start. The put
+     * that finds it at 90% load waits for the migrator: the puts used to go on until the array had no gap left, then
+     * failed with "no gap found". Here the wait ends with the hang timeout first, then the migrator goes on.
+     */
+    @Test(timeout = 60_000)
+    public void put_waits_for_a_stalled_migrator_before_the_new_array_is_full() throws Exception {
+
+        final Harness h = new Harness(1000, Duration.ofMillis(200));
+        final Map<Long, Long> ref = new HashMap<>();
+        final long firstSegmentKey = startMigrationHeldBack(h, ref);
+        final HashtableAsync2Resizer r = h.resizer();
+        final int newCapacity = r.getNewMask() + 1;
+        final CountDownLatch resume = new CountDownLatch(1);
+        final Thread migrator = h.startMigrator(() -> { // stuck in its first batch
+            resume.await();
+            return KEEP;
+        });
+        assertEquals(0L, h.table.get(firstSegmentKey)); // takes the batch over
+
+        final Random rand = new Random(23L);
+        IllegalStateException stuck = null;
+        long key = 0;
+        while (stuck == null) {
+            key = rand.nextLong() | 1L;
+            try {
+                h.table.put(key, key);
+                ref.put(key, key);
+            } catch (IllegalStateException e) {
+                stuck = e;
+            }
+        }
+        assertTrue(stuck.getMessage(), stuck.getMessage().startsWith("stuck waiting for the worker"));
+        assertTrue("copied by the table", r.isAllMigrated());
+        assertEquals("filled up to the block threshold", (int) (newCapacity * 0.9f), h.table.size());
+
+        resume.countDown(); // the migrator goes on
+        for (int i = 0; i < newCapacity / 4; i++) {
+            h.table.put(key, key);
+            ref.put(key, key);
+            key = rand.nextLong() | 1L;
+        }
+        h.close(migrator);
+        assertEquals(newCapacity * 2, h.table.capacity());
+        assertEquals(0, h.verify(ref, "new array at the block threshold"));
+    }
+
+    /**
      * After a take-over the migrator may still write the entries of its batch - with the values they had. A new value
      * for one of them waits until it has: otherwise the migrator would bring the old value back. Here the table has
      * copied everything already, and stays with both arrays until then.
