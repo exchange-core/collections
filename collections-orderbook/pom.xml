@@ -46,7 +46,7 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <!-- Agrona 2.x UnsafeBuffer uses jdk.internal.misc.Unsafe on the test classpath. -->
+                    <!-- Agrona buffers use jdk.internal.misc.Unsafe, which java.base does not export -->
                     <argLine>--enable-native-access=ALL-UNNAMED --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED</argLine>
                 </configuration>
             </plugin>

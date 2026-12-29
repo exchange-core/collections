@@ -70,8 +70,9 @@
                         <exclude>**/pref/**</exclude>
                         <exclude>**/stress/**</exclude>
                     </excludes>
-                    <!-- collections-affinity pins threads through the FFM API (restricted methods) -->
-                    <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+                    <!-- collections-affinity pins threads through the FFM API (restricted methods);
+                         Agrona 2.x UnsafeBuffer uses jdk.internal.misc.Unsafe on the test classpath -->
+                    <argLine>--enable-native-access=ALL-UNNAMED --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED</argLine>
                 </configuration>
             </plugin>
 
