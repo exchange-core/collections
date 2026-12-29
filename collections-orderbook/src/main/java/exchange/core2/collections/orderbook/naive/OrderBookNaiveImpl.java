@@ -15,10 +15,10 @@
  */
 package exchange.core2.collections.orderbook.naive;
 
+import exchange.core2.collections.hashtable.LongObjectHashtable;
 import exchange.core2.collections.orderbook.*;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
-import org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +35,7 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
     private final S symbolSpec;
 
-    private final LongObjectHashMap<NaivePendingOrder> idMap = new LongObjectHashMap<>();
+    private final LongObjectHashtable<NaivePendingOrder> idMap = new LongObjectHashtable<>();
 
     private final boolean logDebug;
 
