@@ -121,32 +121,27 @@ public class LongLongLL2HashtableServiceTest {
     /** A forgotten table - never closed - is dropped once the GC has collected it, with the arrays of its migration. */
     @Test(timeout = 60_000)
     public void forgotten_table_is_dropped_once_collected() throws Exception {
-        try (MigrationService service = MigrationService.builder().start()) {
-            forgetTableInTheMiddleOfAMigration(service);
-            assertThat(service.registeredTables(), is(0)); // collected, though maybe not dropped yet
-            for (int i = 0; i < 100 && service.slotCount() > 0; i++) {
+        try (MigrationService service = new MigrationService()) {
+            final java.lang.ref.WeakReference<LongLongLL2Hashtable> ref = new java.lang.ref.WeakReference<>(
+                    startCopying(service));
+            for (int i = 0; i < 100 && !ref.refersTo(null); i++) {
                 System.gc();
-                Thread.sleep(20);
-                service.wake();
+                Thread.sleep(10);
             }
+            assertTrue("the table was collected", ref.refersTo(null));
+            assertThat(service.registeredTables(), is(0));
+            assertThat(service.activeSlots(), is(1));
+            service.serveOnce(); // drop the collected table from the round and the registry
+            assertThat(service.activeSlots(), is(0));
             assertThat(service.slotCount(), is(0));
         }
     }
 
-    private static void forgetTableInTheMiddleOfAMigration(MigrationService service) throws InterruptedException {
-        final java.lang.ref.WeakReference<LongLongLL2Hashtable> ref = new java.lang.ref.WeakReference<>(
-                fillUpToAMigration(table(service, 1000, 0)));
-        for (int i = 0; i < 100 && !ref.refersTo(null); i++) {
-            System.gc();
-            Thread.sleep(10);
-        }
-        assertTrue("the table was collected", ref.refersTo(null));
-    }
-
-    private static LongLongLL2Hashtable fillUpToAMigration(LongLongLL2Hashtable table) {
-        for (long key = 1; key <= 1400; key++) {
-            table.put(key, key);
-        }
+    private static LongLongLL2Hashtable startCopying(MigrationService service) {
+        final LongLongLL2Hashtable table = requestAnArray(table(service, 1000, 0));
+        assertTrue(service.serveOnce()); // allocate the requested array
+        table.get(1L ^ table.seed()); // start copying with a key that goes through the array
+        assertTrue(service.serveOnce()); // copy a segment before forgetting the table
         assertTrue(table.migrationInProgress());
         return table;
     }
