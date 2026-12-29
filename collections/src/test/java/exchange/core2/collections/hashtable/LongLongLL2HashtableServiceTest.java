@@ -121,29 +121,45 @@ public class LongLongLL2HashtableServiceTest {
     /** A forgotten table - never closed - is dropped once the GC has collected it, with the arrays of its migration. */
     @Test(timeout = 60_000)
     public void forgotten_table_is_dropped_once_collected() throws Exception {
-        try (MigrationService service = new MigrationService()) {
-            final java.lang.ref.WeakReference<LongLongLL2Hashtable> ref = new java.lang.ref.WeakReference<>(
-                    startCopying(service));
-            for (int i = 0; i < 100 && !ref.refersTo(null); i++) {
+        try (MigrationService service = MigrationService.builder().start()) {
+            forgetTableInTheMiddleOfAMigration(service);
+            assertThat(service.registeredTables(), is(0)); // collected, though maybe not dropped yet
+            for (int i = 0; i < 100 && service.slotCount() > 0; i++) {
                 System.gc();
-                Thread.sleep(10);
+                Thread.sleep(20);
+                service.wake();
             }
-            assertTrue("the table was collected", ref.refersTo(null));
-            assertThat(service.registeredTables(), is(0));
-            assertThat(service.activeSlots(), is(1));
-            service.serveOnce(); // drop the collected table from the round and the registry
-            assertThat(service.activeSlots(), is(0));
             assertThat(service.slotCount(), is(0));
         }
     }
 
-    private static LongLongLL2Hashtable startCopying(MigrationService service) {
+    private static void forgetTableInTheMiddleOfAMigration(MigrationService service) throws InterruptedException {
+        final java.lang.ref.WeakReference<LongLongLL2Hashtable> ref = new java.lang.ref.WeakReference<>(
+                startCopying(service));
+        for (int i = 0; i < 100 && !ref.refersTo(null); i++) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertTrue("the table was collected", ref.refersTo(null));
+    }
+
+    private static LongLongLL2Hashtable startCopying(MigrationService service) throws InterruptedException {
         final LongLongLL2Hashtable table = requestAnArray(table(service, 1000, 0));
-        assertTrue(service.serveOnce()); // allocate the requested array
-        table.get(1L ^ table.seed()); // start copying with a key that goes through the array
-        assertTrue(service.serveOnce()); // copy a segment before forgetting the table
-        assertTrue(table.migrationInProgress());
-        return table;
+        final MigrationService.Slot slot = service.slots()[0];
+        slot.serveAllocation(); // claim the request unless the worker already has
+
+        // Once the request is claimed, the slot has work again only when the table starts copying.
+        // Stop accessing the table then, so it cannot authorize the rest of the migration.
+        for (int i = 0; i < 100; i++) {
+            table.get(1L ^ table.seed()); // take the new array if it is ready
+            if (slot.hasWork(true)) {
+                slot.serve(true); // copy a segment if the worker has not taken it
+                assertTrue(table.migrationInProgress());
+                return table;
+            }
+            Thread.sleep(10); // the worker is still allocating
+        }
+        throw new AssertionError("copying did not start");
     }
 
     /**
