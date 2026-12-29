@@ -221,8 +221,9 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
             return filled;
         }
 
-        for (final OrdersBucketNaive bucket : matchingBuckets.values()) {
-
+        final Iterator<OrdersBucketNaive> iterator = matchingBuckets.values().iterator();
+        while (iterator.hasNext()) {
+            final OrdersBucketNaive bucket = iterator.next();
             final long sizeLeft = takerSize - filled;
 
             filled += bucket.match(
@@ -232,7 +233,7 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
             // remove empty buckets
             if (bucket.getTotalVolume() == 0) {
-                matchingBuckets.remove(bucket.getPrice());
+                iterator.remove();
             }
 
             if (filled == takerSize) {
