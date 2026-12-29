@@ -48,6 +48,15 @@ public class LongRollingWindowTest {
     }
 
     @Test
+    public void toStringSummarizesWithoutThrowing() {
+        final var w = new LongRollingWindow(10, 4);
+        assertEquals("LongRollingWindow{size=0, capacity=4, duration=10}", w.toString());
+        w.add(1, Long.MAX_VALUE);
+        w.add(2, Long.MAX_VALUE); // sum() would throw here
+        assertEquals("LongRollingWindow{size=2, capacity=4, duration=10}", w.toString());
+    }
+
+    @Test
     public void sumRecoversFromOverflowAsOldDeltasExpire() {
         final var w = new LongRollingWindow(7, 32);
         final var live = new ArrayDeque<long[]>();
