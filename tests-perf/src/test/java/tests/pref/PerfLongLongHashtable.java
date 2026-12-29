@@ -204,34 +204,38 @@ public class PerfLongLongHashtable {
 
         final RandomDataSetsProvider randomDataSetsProvider = RandomDataSetsProvider.create();
 
-        long t = System.currentTimeMillis();
-        final int mask = (1 << 23) - 1;
-        log.debug("mask=" + mask);
+        try {
+            long t = System.currentTimeMillis();
+            final int mask = (1 << 23) - 1;
+            log.debug("mask=" + mask);
 
-        hashtable = new LongLongHashtable();
+            hashtable = new LongLongHashtable();
 
-        int j = 0;
-        long[] dataset = randomDataSetsProvider.next();
+            int j = 0;
+            long[] dataset = randomDataSetsProvider.next();
 
-        for (int i = 0; i < 1_000_000_000; i++) {
+            for (int i = 0; i < 1_000_000_000; i++) {
 
-            if (j > dataset.length - 2) {
-                dataset = randomDataSetsProvider.next();
-                j = 0;
+                if (j > dataset.length - 2) {
+                    dataset = randomDataSetsProvider.next();
+                    j = 0;
+                }
+
+                final long key = dataset[j++];
+                final long value = dataset[j++];
+
+                hashtable.put(key, value);
+
+                if ((i & mask) == 0) {
+                    final long t2 = System.currentTimeMillis();
+                    log.debug("i={} t={}ms", i, t2 - t);
+                    t = t2;
+                }
             }
 
-            final long key = dataset[j++];
-            final long value = dataset[j++];
-
-            hashtable.put(key, value);
-
-            if ((i & mask) == 0) {
-                final long t2 = System.currentTimeMillis();
-                log.debug("i={} t={}ms", i, t2 - t);
-                t = t2;
-            }
+        } finally {
+            randomDataSetsProvider.stop();
         }
-
     }
 
 
