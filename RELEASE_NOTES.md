@@ -10,6 +10,10 @@
   long. The `PLACE_OFFSET_*` constants are copied into the calling code at compile time, so a compiled
   encoder must be rebuilt against this release and any hand-written encoder updated.
 
+### Bug fixes
+
+- `LongPriceLadder` cost queries no longer throw when a negative intermediate product underflows but the final cost fits a long.
+
 ## 0.9.0 (2026-12-07)
 
 `collections-core` is `collections` again, and three experimental collections that another thread reads as of a
