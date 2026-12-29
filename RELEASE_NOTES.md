@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **Rebuild your order-book encoders.** `PLACE_OFFSET_SIZE` was computed from `PLACE_OFFSET_PRICE`, so the
+  size and the reserved bid price shared offset 24 of a place-order command. `PLACE_OFFSET_SIZE` now follows
+  `PLACE_OFFSET_RESERVED_BID_PRICE`: size is at 32, action at 40, type at 41, and the command is 42 bytes
+  long. The `PLACE_OFFSET_*` constants are copied into the calling code at compile time, so a compiled
+  encoder must be rebuilt against this release and any hand-written encoder updated.
+
 ## 0.9.0 (2026-12-07)
 
 `collections-core` is `collections` again, and three experimental collections that another thread reads as of a
