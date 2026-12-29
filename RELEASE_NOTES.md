@@ -4,6 +4,10 @@
 
 ### Breaking changes
 
+- **`collections-orderbook` no longer depends on Eclipse Collections.** Its order index now uses the
+  core `LongObjectHashtable`. If your code relied on Eclipse Collections arriving transitively through
+  `collections-orderbook`, add that dependency yourself.
+
 - **Rebuild your order-book encoders.** `PLACE_OFFSET_SIZE` was computed from `PLACE_OFFSET_PRICE`, so the
   size and the reserved bid price shared offset 24 of a place-order command. `PLACE_OFFSET_SIZE` now follows
   `PLACE_OFFSET_RESERVED_BID_PRICE`: size is at 32, action at 40, type at 41, and the command is 42 bytes
