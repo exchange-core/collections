@@ -104,6 +104,75 @@ public class LongPriceLadderTest {
     }
 
     @Test
+    public void clearPlainLadderRetainsRangeAndSupportsNewUpdates() {
+        checkClear(new LongPriceLadder(-2, 5));
+    }
+
+    @Test
+    public void clearCostLadderRetainsRangeAndResetsWeightedAggregates() {
+        final var ladder = LongPriceLadder.withCosts(-2, 5);
+        checkClear(ladder);
+        assertEquals(-4, ladder.costFromLow(2));
+        assertEquals(4, ladder.costFromHigh(2));
+        assertEquals(0, ladder.costFromHigh(4));
+
+        // Clearing must reset both totals, including near the long limit.
+        ladder.clear();
+        ladder.setVolume(-1, Long.MAX_VALUE);
+        ladder.clear();
+        ladder.setVolume(-1, Long.MAX_VALUE);
+        assertEquals(Long.MAX_VALUE, ladder.totalVolume());
+        assertEquals(-1, ladder.costFromLow(1));
+    }
+
+    private static void checkClear(LongPriceLadder ladder) {
+        final boolean costs = ladder.keepsCosts();
+        // Also permit clearing an already empty ladder.
+        ladder.clear();
+        ladder.setVolume(-2, 5);
+        ladder.addVolume(0, 7);
+        ladder.setVolume(2, 3);
+        ladder.clear();
+        ladder.clear();
+
+        assertEquals(-2, ladder.lowestTick());
+        assertEquals(2, ladder.highestTick());
+        assertEquals(costs, ladder.keepsCosts());
+        assertEquals(0, ladder.totalVolume());
+        for (long tick = -2; tick <= 2; tick++) {
+            assertEquals(0, ladder.volumeAt(tick));
+            assertEquals(0, ladder.volumeAtOrBelow(tick));
+            assertEquals(0, ladder.volumeAtOrAbove(tick));
+            for (long end = tick; end <= 2; end++) {
+                assertEquals(0, ladder.volumeBetween(tick, end));
+            }
+        }
+        assertThrows(NoSuchElementException.class, ladder::lowestNonEmptyTick);
+        assertThrows(NoSuchElementException.class, ladder::highestNonEmptyTick);
+        assertThrows(NoSuchElementException.class, () -> ladder.priceFromLow(1));
+        assertThrows(NoSuchElementException.class, () -> ladder.priceFromHigh(1));
+        if (costs) {
+            assertThrows(NoSuchElementException.class, () -> ladder.costFromLow(1));
+            assertThrows(NoSuchElementException.class, () -> ladder.costFromHigh(1));
+        } else {
+            assertThrows(IllegalStateException.class, () -> ladder.costFromLow(1));
+            assertThrows(IllegalStateException.class, () -> ladder.costFromHigh(1));
+        }
+
+        ladder.addVolume(-2, 3);
+        ladder.setVolume(0, 1);
+        ladder.addVolume(0, -1);
+        ladder.setVolume(2, 2);
+        assertEquals(5, ladder.totalVolume());
+        assertEquals(3, ladder.volumeBetween(-2, 0));
+        assertEquals(2, ladder.volumeBetween(0, 2));
+        assertEquals(-2, ladder.lowestNonEmptyTick());
+        assertEquals(2, ladder.highestNonEmptyTick());
+        assertEquals(2, ladder.priceFromLow(4));
+        assertEquals(-2, ladder.priceFromHigh(3));
+    }
+
+    @Test
     public void rejectedUpdatesLeaveAllAggregatesUnchanged() {
         final var ladder = new LongPriceLadder(Long.MIN_VALUE, 3);
         ladder.setVolume(Long.MIN_VALUE, Long.MAX_VALUE);

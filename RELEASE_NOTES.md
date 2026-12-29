@@ -10,6 +10,11 @@
   long. The `PLACE_OFFSET_*` constants are copied into the calling code at compile time, so a compiled
   encoder must be rebuilt against this release and any hand-written encoder updated.
 
+### Added
+
+- **`LongPriceLadder.clear()`** resets all volume and cost aggregates without reallocating the ladder, for rebuilding
+  from a market-data snapshot.
+
 ## 0.9.0 (2026-12-07)
 
 `collections-core` is `collections` again, and three experimental collections that another thread reads as of a
