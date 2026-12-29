@@ -61,6 +61,19 @@ public class L2MarketDataTest {
     }
 
     @Test
+    public void copyKeepsTimestampAndReferenceSeq() {
+        L2MarketData data = snapshot();
+        data.timestamp = 11;
+        data.referenceSeq = 22;
+
+        L2MarketData copy = data.copy();
+
+        assertEquals(11, copy.timestamp);
+        assertEquals(22, copy.referenceSeq);
+        assertEquals(data, copy);
+    }
+
+    @Test
     public void emptySnapshotsHaveEqualHashCodesRegardlessOfCapacity() {
         L2MarketData a = new L2MarketData(null, null, null, null, null, null);
         L2MarketData b = new L2MarketData(3, 5);
