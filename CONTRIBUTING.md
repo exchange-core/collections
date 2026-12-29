@@ -19,6 +19,12 @@ Unit tests, including property-based tests and an oracle that compares ART again
 mvn test
 ```
 
+CI runs the tests, the javadoc and the API check on every pull request. The same locally:
+
+```bash
+mvn -Papi-check,release-bytecode clean verify
+```
+
 Long-running randomized stress tests (`tests-stress`) and latency / throughput benchmarks
 (`tests-perf`) live in separate modules and are left out of a plain build — run them with their
 profiles (`-Dtest=<class>` for one class of benchmarks):
