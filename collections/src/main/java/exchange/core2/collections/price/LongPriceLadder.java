@@ -1,5 +1,7 @@
 package exchange.core2.collections.price;
 
+import exchange.core2.collections.hashtable.LongLongConsumer;
+
 import java.util.NoSuchElementException;
 
 /**
@@ -146,6 +148,35 @@ public final class LongPriceLadder {
     public long highestNonEmptyTick() {
         checkNotEmpty();
         return select(total);
+    }
+
+    /**
+     * Visits up to {@code limit} non-empty levels as (tick, volume), lowest tick first.
+     * The consumer must not modify the ladder. Returns the number visited, zero for a non-positive limit.
+     */
+    public int forEach(LongLongConsumer consumer, int limit) {
+        return visitLevels(consumer, limit, false);
+    }
+
+    /**
+     * Visits the highest ticks first, otherwise as in {@link #forEach(LongLongConsumer, int)}.
+     */
+    public int forEachDesc(LongLongConsumer consumer, int limit) {
+        return visitLevels(consumer, limit, true);
+    }
+
+    private int visitLevels(LongLongConsumer consumer, int limit, boolean descending) {
+        int visited = 0;
+        long remaining = total;
+        while (visited < limit && remaining > 0) {
+            // Select the last or first unvisited lot, skipping any gap in one tree descent.
+            final long tick = select(descending ? remaining : total - remaining + 1);
+            final long volume = volumeAt(tick);
+            consumer.accept(tick, volume);
+            remaining -= volume;
+            visited++;
+        }
+        return visited;
     }
 
     /** Lowest tick at which the requested quantity is reached when walking asks from low to high. */

@@ -26,6 +26,11 @@ asks.priceFromLow(400);         // 10,007: a buy of 400 lots reaches it
 asks.costFromLow(400);          // 300 × 10,005 + 100 × 10,007 = 4,002,200
 ```
 
+To publish the best five asks, call `asks.forEach(consumer, 5)`. For bids use
+`bids.forEachDesc(consumer, 5)`. The consumer receives each non-empty `(tick, volume)` pair in price order
+and must not modify the ladder. Both methods return the number of levels visited, zero for a non-positive
+limit. Traversal allocates nothing and takes O(log ticks) per level regardless of the gaps between prices.
+
 A Fenwick tree over the levels answers range sums and walks by cumulative volume in O(log ticks); a point read is
 O(1). `priceFromHigh`, `costFromHigh`, `highestNonEmptyTick` and `volumeAtOrAbove` serve the bids. A ladder from
 `withCosts` keeps a second tree of `(tick − lowestTick) × volume` interleaved with the first, so an update touches
