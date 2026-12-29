@@ -152,13 +152,9 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
         final SortedMap<Long, OrdersBucketNaive> fullSubtree = action == OrderAction.ASK ? bidBuckets : askBuckets;
 
-        final Optional<Long> budget = checkBudgetToFill(size, fullSubtree);
-
         final long price = buffer.getLong(offset + PLACE_OFFSET_PRICE);
 
-        if (logDebug) log.debug("Budget calc: {} requested: {}", budget, price);
-
-        if (budget.isPresent() && isBudgetLimitSatisfied(action, budget.get(), price)) {
+        if (canFillWithinBudget(action, size, price, fullSubtree)) {
             tryMatchInstantly(size, price, fullSubtree, 0);
         } else {
             eventsHelper.attachRejectEvent(price, price, size);
@@ -170,29 +166,38 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
     }
 
 
-    private Optional<Long> checkBudgetToFill(
+    private boolean canFillWithinBudget(
+            final OrderAction orderAction,
             long size,
+            final long limit,
             final SortedMap<Long, OrdersBucketNaive> matchingBuckets) {
 
         long budget = 0;
+        boolean overflow = false;
 
         for (final OrdersBucketNaive bucket : matchingBuckets.values()) {
 
-            final long availableSize = bucket.getTotalVolume();
             final long price = bucket.getPrice();
+            final long matchedSize = Math.min(size, bucket.getTotalVolume());
 
-            if (size > availableSize) {
-                size -= availableSize;
-                budget += availableSize * price;
-                if (logDebug) log.debug("add    {} * {} -> {}", price, availableSize, budget);
-            } else {
-                final long result = budget + size * price;
-                if (logDebug) log.debug("return {} * {} -> {}", price, size, result);
-                return Optional.of(result);
+            try {
+                budget = Math.addExact(budget, Math.multiplyExact(matchedSize, price));
+            } catch (final ArithmeticException e) {
+                // keep going: whether there is enough liquidity is still to be found out
+                overflow = true;
+            }
+
+            size -= matchedSize;
+            if (logDebug) log.debug("add {} * {} -> {} overflow={}", price, matchedSize, budget, overflow);
+
+            if (size == 0) {
+                if (logDebug) log.debug("Budget calc: {} overflow={} requested: {}", budget, overflow, limit);
+                // an amount that does not fit a long is above any limit
+                return overflow ? orderAction == OrderAction.ASK : isBudgetLimitSatisfied(orderAction, budget, limit);
             }
         }
         if (logDebug) log.debug("not enough liquidity to fill size={}", size);
-        return Optional.empty();
+        return false;
     }
 
     private SortedMap<Long, OrdersBucketNaive> subtreeForMatching(final OrderAction action, final long price) {
