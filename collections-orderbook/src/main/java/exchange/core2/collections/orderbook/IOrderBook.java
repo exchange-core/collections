@@ -79,7 +79,11 @@ public interface IOrderBook<S extends ISymbolSpecification> extends StateHash {
     // testing only ?
     IOrder getOrderById(long orderId);
 
-    // testing only - validateInternalState without changing state
+    /**
+     * Check internal consistency without changing the order book, for diagnostics and tests.
+     *
+     * @throws IllegalStateException if the order index, price levels or remaining quantities are inconsistent
+     */
     void validateInternalState();
 
     /**
