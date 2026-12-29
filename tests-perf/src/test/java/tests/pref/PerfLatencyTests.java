@@ -673,13 +673,15 @@ public class PerfLatencyTests {
                     randBuffer.put(keys);
                 } while (true);
             } catch (InterruptedException ex) {
-                throw new RuntimeException(ex);
+                // interrupted while blocked on a full queue: exit, so the reserved core is released
+                Thread.currentThread().interrupt();
             }
         };
 
-        for (int i = 0; i < 2; i++) {
-            Thread randomSupplier = new Thread(randomGenerator);
-            randomSupplier.start();
+        final Thread[] randomSuppliers = new Thread[2];
+        for (int i = 0; i < randomSuppliers.length; i++) {
+            randomSuppliers[i] = new Thread(randomGenerator);
+            randomSuppliers[i].start();
         }
 
         //try {
@@ -746,6 +748,19 @@ public class PerfLatencyTests {
 
         } catch (InterruptedException ex) {
             throw new RuntimeException(ex);
+        } finally {
+            // interrupt and join the generator threads, so their reserved cores are released
+            for (final Thread randomSupplier : randomSuppliers) {
+                randomSupplier.interrupt();
+            }
+            for (final Thread randomSupplier : randomSuppliers) {
+                try {
+                    randomSupplier.join();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
         }
     }
 
