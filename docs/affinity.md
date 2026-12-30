@@ -25,6 +25,10 @@ try (CpuAffinity affinity = CpuAffinity.acquireCore()) {   // or acquireCore(cpu
 - `acquireCpu(int cpu)` pins to that logical CPU and reserves only it, so that two threads can share a core
   (e.g. `acquireCpu(5)` and `acquireCpu(21)`). It throws `IllegalStateException` if the CPU is held;
   `acquireCore` does not take a core while one of its CPUs is held.
+- `CpuAffinity.coreOf(5).get(21)` tells whether CPUs 5 and 21 are known to share a physical core. This works
+  even while the core is held and does not pin the thread or reserve CPUs. The returned set is a copy, with
+  just CPU 5 if sibling information is unavailable. A negative CPU gives an empty set. The handle's `core()`
+  still reports only what it reserved.
 - `close()` restores the thread's previous mask and releases what it reserved — call it from the pinned thread.
 - Run with `--enable-native-access=ALL-UNNAMED` to avoid the JDK's restricted-method warning.
 - Lock files: `exchange-core2-cpu-<n>.lock` in `-Daffinity.lockDir` (default `java.io.tmpdir`, created if
