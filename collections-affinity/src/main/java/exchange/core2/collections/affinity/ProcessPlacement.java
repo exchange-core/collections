@@ -147,14 +147,15 @@ public final class ProcessPlacement {
     /**
      * "32g", "512m", "1024".
      *
-     * @throws NumberFormatException if it is not a size
+     * @throws NumberFormatException if it is not a size, is negative or does not fit a {@code long}
      */
     static long parseSize(String size) {
         final String value = size.trim().toLowerCase(Locale.ROOT);
         final int unit = value.isEmpty() ? -1 : "kmgt".indexOf(value.charAt(value.length() - 1));
-        return unit < 0
-                ? Long.parseLong(value)
-                : Long.parseLong(value.substring(0, value.length() - 1)) << (10 * (unit + 1));
+        final long number = Long.parseLong(unit < 0 ? value : value.substring(0, value.length() - 1));
+        final int shift = 10 * (unit + 1);
+        if (number < 0 || number > Long.MAX_VALUE >> shift) throw new NumberFormatException(size);
+        return number << shift;
     }
 
     /**

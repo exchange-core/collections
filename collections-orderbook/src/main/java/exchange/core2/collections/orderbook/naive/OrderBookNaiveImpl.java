@@ -152,13 +152,9 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
         final SortedMap<Long, OrdersBucketNaive> fullSubtree = action == OrderAction.ASK ? bidBuckets : askBuckets;
 
-        final Optional<Long> budget = checkBudgetToFill(size, fullSubtree);
-
         final long price = buffer.getLong(offset + PLACE_OFFSET_PRICE);
 
-        if (logDebug) log.debug("Budget calc: {} requested: {}", budget, price);
-
-        if (budget.isPresent() && isBudgetLimitSatisfied(action, budget.get(), price)) {
+        if (canFillWithinBudget(action, size, price, fullSubtree)) {
             tryMatchInstantly(size, price, fullSubtree, 0);
         } else {
             eventsHelper.attachRejectEvent(price, price, size);
@@ -170,29 +166,38 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
     }
 
 
-    private Optional<Long> checkBudgetToFill(
+    private boolean canFillWithinBudget(
+            final OrderAction orderAction,
             long size,
+            final long limit,
             final SortedMap<Long, OrdersBucketNaive> matchingBuckets) {
 
         long budget = 0;
+        boolean overflow = false;
 
         for (final OrdersBucketNaive bucket : matchingBuckets.values()) {
 
-            final long availableSize = bucket.getTotalVolume();
             final long price = bucket.getPrice();
+            final long matchedSize = Math.min(size, bucket.getTotalVolume());
 
-            if (size > availableSize) {
-                size -= availableSize;
-                budget += availableSize * price;
-                if (logDebug) log.debug("add    {} * {} -> {}", price, availableSize, budget);
-            } else {
-                final long result = budget + size * price;
-                if (logDebug) log.debug("return {} * {} -> {}", price, size, result);
-                return Optional.of(result);
+            try {
+                budget = Math.addExact(budget, Math.multiplyExact(matchedSize, price));
+            } catch (final ArithmeticException e) {
+                // keep going: whether there is enough liquidity is still to be found out
+                overflow = true;
+            }
+
+            size -= matchedSize;
+            if (logDebug) log.debug("add {} * {} -> {} overflow={}", price, matchedSize, budget, overflow);
+
+            if (size == 0) {
+                if (logDebug) log.debug("Budget calc: {} overflow={} requested: {}", budget, overflow, limit);
+                // an amount that does not fit a long is above any limit
+                return overflow ? orderAction == OrderAction.ASK : isBudgetLimitSatisfied(orderAction, budget, limit);
             }
         }
         if (logDebug) log.debug("not enough liquidity to fill size={}", size);
-        return Optional.empty();
+        return false;
     }
 
     private SortedMap<Long, OrdersBucketNaive> subtreeForMatching(final OrderAction action, final long price) {
@@ -461,8 +466,47 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
     @Override
     public void validateInternalState() {
-        askBuckets.values().forEach(OrdersBucketNaive::validate);
-        bidBuckets.values().forEach(OrdersBucketNaive::validate);
+        validateBuckets(askBuckets, OrderAction.ASK);
+        validateBuckets(bidBuckets, OrderAction.BID);
+
+        idMap.forEachKeyValue((orderId, order) -> {
+            if (order == null || orderId != order.orderId) {
+                throw new IllegalStateException("Order index entry " + orderId + " has no matching order ID");
+            }
+            final OrdersBucketNaive bucket = getBucketsByAction(order.action).get(order.price);
+            if (bucket == null || bucket.findOrder(orderId) != order) {
+                throw new IllegalStateException("Indexed order " + orderId + " is missing from its "
+                        + order.action + " level " + order.price);
+            }
+        });
+
+        if (!bidBuckets.isEmpty() && !askBuckets.isEmpty() && bidBuckets.firstKey() >= askBuckets.firstKey()) {
+            throw new IllegalStateException("Best bid " + bidBuckets.firstKey()
+                    + " is not below best ask " + askBuckets.firstKey());
+        }
+    }
+
+    private void validateBuckets(final NavigableMap<Long, OrdersBucketNaive> buckets, final OrderAction action) {
+        buckets.forEach((price, bucket) -> {
+            if (price != bucket.getPrice()) {
+                throw new IllegalStateException(action + " level " + price + " contains a bucket priced at "
+                        + bucket.getPrice());
+            }
+            if (bucket.getNumOrders() == 0) {
+                throw new IllegalStateException("Empty " + action + " level " + price);
+            }
+            bucket.validate();
+            bucket.forEachOrder(order -> {
+                if (order.action != action) {
+                    throw new IllegalStateException("Order " + order.orderId + " has side " + order.action
+                            + " but is in " + action + " level " + price);
+                }
+                if (idMap.get(order.orderId) != order) {
+                    throw new IllegalStateException("Order " + order.orderId + " in " + action + " level "
+                            + price + " does not match its index entry");
+                }
+            });
+        });
     }
 
     @Override
@@ -516,7 +560,7 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
     private void initResponse(final short responseCode) {
         resultsBuffer.putShort(0, responseCode);
-        resultsBuffer.putInt(IOrderBook.RESPONSE_CODE_SIZE, 0);
+        resultsBuffer.putInt(IOrderBook.RESPONSE_CODE_SIZE, IOrderBook.RESPONSE_FIRST_MSG_OFFSET);
     }
 }
 

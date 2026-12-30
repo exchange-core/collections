@@ -79,7 +79,7 @@ public final class NaivePendingOrder implements IOrder {
 
     @Override
     public int stateHash() {
-        return Objects.hash(orderId, action, price, size, reserveBidPrice, filled,
+        return Objects.hash(orderId, action == OrderAction.BID, price, size, reserveBidPrice, filled,
                 //userCookie,
                 uid);
     }

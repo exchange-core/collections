@@ -220,4 +220,13 @@ public class OrderBookNaiveImplTest {
 
         orderBook.validateInternalState();
     }
+
+    @Test
+    public void shouldHaveStableStateHash() {
+        placeGtc(101L, 1L, 100L, 10L, OrderAction.BID);
+        placeGtc(102L, 2L, 110L, 5L, OrderAction.ASK);
+
+        // A constant, so that a JVM-dependent value in the hash is caught
+        assertEquals(-641342517, orderBook.stateHash());
+    }
 }

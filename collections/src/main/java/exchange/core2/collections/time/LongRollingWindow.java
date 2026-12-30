@@ -118,4 +118,10 @@ public final class LongRollingWindow {
         }
         return sumLow;
     }
+
+    @Override
+    public String toString() {
+        // not sum(): the mathematical sum can be outside the long range
+        return "LongRollingWindow{size=" + size + ", capacity=" + times.length + ", duration=" + duration + '}';
+    }
 }

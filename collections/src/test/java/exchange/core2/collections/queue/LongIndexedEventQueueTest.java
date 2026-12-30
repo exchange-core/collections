@@ -57,6 +57,17 @@ public class LongIndexedEventQueueTest {
     }
 
     @Test
+    public void toStringShowsTheNextEvent() {
+        final var q = new LongIndexedEventQueue(4);
+        assertEquals("LongIndexedEventQueue{size=0}", q.toString());
+        q.schedule(7, 30, 2);
+        q.schedule(8, -5, 1);
+        assertEquals("LongIndexedEventQueue{size=2, firstId=8, firstTime=-5, firstPriority=1}", q.toString());
+        q.clear();
+        assertEquals("LongIndexedEventQueue{size=0}", q.toString());
+    }
+
+    @Test
     public void signedTimeThenSignedPriorityThenArrival() {
         final var q = new LongIndexedEventQueue(0);
         q.schedule(0, Long.MAX_VALUE, Integer.MIN_VALUE);
