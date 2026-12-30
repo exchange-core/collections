@@ -466,8 +466,47 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
     @Override
     public void validateInternalState() {
-        askBuckets.values().forEach(OrdersBucketNaive::validate);
-        bidBuckets.values().forEach(OrdersBucketNaive::validate);
+        validateBuckets(askBuckets, OrderAction.ASK);
+        validateBuckets(bidBuckets, OrderAction.BID);
+
+        idMap.forEachKeyValue((orderId, order) -> {
+            if (order == null || orderId != order.orderId) {
+                throw new IllegalStateException("Order index entry " + orderId + " has no matching order ID");
+            }
+            final OrdersBucketNaive bucket = getBucketsByAction(order.action).get(order.price);
+            if (bucket == null || bucket.findOrder(orderId) != order) {
+                throw new IllegalStateException("Indexed order " + orderId + " is missing from its "
+                        + order.action + " level " + order.price);
+            }
+        });
+
+        if (!bidBuckets.isEmpty() && !askBuckets.isEmpty() && bidBuckets.firstKey() >= askBuckets.firstKey()) {
+            throw new IllegalStateException("Best bid " + bidBuckets.firstKey()
+                    + " is not below best ask " + askBuckets.firstKey());
+        }
+    }
+
+    private void validateBuckets(final NavigableMap<Long, OrdersBucketNaive> buckets, final OrderAction action) {
+        buckets.forEach((price, bucket) -> {
+            if (price != bucket.getPrice()) {
+                throw new IllegalStateException(action + " level " + price + " contains a bucket priced at "
+                        + bucket.getPrice());
+            }
+            if (bucket.getNumOrders() == 0) {
+                throw new IllegalStateException("Empty " + action + " level " + price);
+            }
+            bucket.validate();
+            bucket.forEachOrder(order -> {
+                if (order.action != action) {
+                    throw new IllegalStateException("Order " + order.orderId + " has side " + order.action
+                            + " but is in " + action + " level " + price);
+                }
+                if (idMap.get(order.orderId) != order) {
+                    throw new IllegalStateException("Order " + order.orderId + " in " + action + " level "
+                            + price + " does not match its index entry");
+                }
+            });
+        });
     }
 
     @Override

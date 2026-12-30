@@ -10,6 +10,13 @@
   long. The `PLACE_OFFSET_*` constants are copied into the calling code at compile time, so a compiled
   encoder must be rebuilt against this release and any hand-written encoder updated.
 
+### Fixed
+
+- **`OrderBookNaiveImpl.validateInternalState()` checks the whole resting book.** It now verifies the
+  correspondence between the ID index and price levels, order prices and sides, filled sizes, non-empty
+  levels and an uncrossed spread, in addition to level volumes. Failures name the affected order or level.
+  Tests cover corrupted state on both sides and fixed-seed random command sequences.
+
 ## 0.9.0 (2026-12-07)
 
 `collections-core` is `collections` again, and three experimental collections that another thread reads as of a

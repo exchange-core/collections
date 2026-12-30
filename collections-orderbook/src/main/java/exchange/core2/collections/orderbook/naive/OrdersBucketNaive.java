@@ -147,9 +147,25 @@ public final class OrdersBucketNaive implements Comparable<OrdersBucketNaive> {
     }
 
     public void validate() {
-        long sum = entries.values().stream().mapToLong(c -> c.size - c.filled).sum();
+        long sum = 0;
+        for (Map.Entry<Long, NaivePendingOrder> entry : entries.entrySet()) {
+            final NaivePendingOrder order = entry.getValue();
+            if (entry.getKey() != order.orderId) {
+                throw new IllegalStateException("Order " + order.orderId + " is stored under ID "
+                        + entry.getKey() + " in level " + price);
+            }
+            if (order.price != price) {
+                throw new IllegalStateException("Order " + order.orderId + " has price " + order.price
+                        + " but is in level " + price);
+            }
+            if (order.filled < 0 || order.filled >= order.size) {
+                throw new IllegalStateException("Order " + order.orderId + " in level " + price
+                        + " has invalid filled size " + order.filled + " for size " + order.size);
+            }
+            sum += order.size - order.filled;
+        }
         if (sum != totalVolume) {
-            String msg = String.format("totalVolume=%d calculated=%d", totalVolume, sum);
+            String msg = String.format("price=%d totalVolume=%d calculated=%d", price, totalVolume, sum);
             throw new IllegalStateException(msg);
         }
     }
