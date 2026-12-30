@@ -16,6 +16,10 @@
   correspondence between the ID index and price levels, order prices and sides, filled sizes, non-empty
   levels and an uncrossed spread, in addition to level volumes. Failures name the affected order or level.
   Tests cover corrupted state on both sides and fixed-seed random command sequences.
+- **Matcher events no longer overwrite the order-book result code.** `OrderBookNaiveImpl` started writing
+  events at offset 0 of the response buffer, over the result code and the end offset. Events now start at
+  `RESPONSE_FIRST_MSG_OFFSET` (6), so the code of a command that produced events can be read, and a response
+  without events has an end offset of 6.
 
 ## 0.9.0 (2026-12-07)
 
