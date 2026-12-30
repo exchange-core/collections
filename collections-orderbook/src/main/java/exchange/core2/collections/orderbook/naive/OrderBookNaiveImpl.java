@@ -469,7 +469,7 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
         validateBuckets(askBuckets, OrderAction.ASK);
         validateBuckets(bidBuckets, OrderAction.BID);
 
-        idMap.forEachKeyValue((orderId, order) -> {
+        idMap.forEach((orderId, order) -> {
             if (order == null || orderId != order.orderId) {
                 throw new IllegalStateException("Order index entry " + orderId + " has no matching order ID");
             }
