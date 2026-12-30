@@ -118,5 +118,16 @@ public class LongPriceLadderTest {
         assertThrows(NoSuchElementException.class, () -> ladder.priceFromHigh(1));
         assertThrows(IllegalArgumentException.class, () -> ladder.priceFromLow(0));
         assertThrows(ArithmeticException.class, () -> new LongPriceLadder(Long.MAX_VALUE, 2));
+}
+
+@Test
+public void toStringSummarizesRangeAndTotal() {
+    assertEquals("LongPriceLadder{lowestTick=100, highestTick=109, totalVolume=0, keepsCosts=false}",
+                new LongPriceLadder(100, 10).toString());
+    final var ladder = LongPriceLadder.withCosts(100, 10);
+    ladder.setVolume(103, 7);
+    ladder.addVolume(105, 3);
+    assertEquals("LongPriceLadder{lowestTick=100, highestTick=109, totalVolume=10, keepsCosts=true}",
+                ladder.toString());
     }
 }

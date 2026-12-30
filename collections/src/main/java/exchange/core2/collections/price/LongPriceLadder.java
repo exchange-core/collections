@@ -240,6 +240,12 @@ public final class LongPriceLadder {
         return lowestTick + index;
     }
 
+    @Override
+    public String toString() {
+        return "LongPriceLadder{lowestTick=" + lowestTick + ", highestTick=" + highestTick
+                + ", totalVolume=" + total + ", keepsCosts=" + keepsCosts() + '}';
+    }
+
     private int index(long tick) {
         if (tick < lowestTick || tick > highestTick) {
             throw new IndexOutOfBoundsException("tick outside ladder: " + tick);
