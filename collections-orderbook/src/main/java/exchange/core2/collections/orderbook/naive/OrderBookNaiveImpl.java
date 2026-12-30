@@ -516,7 +516,7 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
     private void initResponse(final short responseCode) {
         resultsBuffer.putShort(0, responseCode);
-        resultsBuffer.putInt(IOrderBook.RESPONSE_CODE_SIZE, 0);
+        resultsBuffer.putInt(IOrderBook.RESPONSE_CODE_SIZE, IOrderBook.RESPONSE_FIRST_MSG_OFFSET);
     }
 }
 
