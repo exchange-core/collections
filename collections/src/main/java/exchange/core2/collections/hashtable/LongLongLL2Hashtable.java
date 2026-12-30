@@ -24,7 +24,8 @@ import static exchange.core2.collections.hashtable.HashingUtils.SEED;
  *     stopped copying - preempted, say - for ~2us. The entries of the batch the worker was writing then, at most 32,
  *     stay as they are until the worker runs again: a removal there or a new value for one of them waits for it, a
  *     migration that ends before ends with the next operation after it - a put waits for the worker if the new
- *     array is at 90% load by then. A put whose probe reaches the
+ *     array is at 90% load by then, or earlier: a small array keeps two slots free, and one at the maximum capacity
+ *     takes no more keys than {@link Builder#maxLoad} allows. A put whose probe reaches the
  *     start of the migration copies the cluster before it on the calling thread. A put that brings the old array to
  *     90% load before the migration ends waits for all of it - and allocates the new array itself if the worker has
  *     not started it. {@link Builder#fixedCapacity} makes a table that never resizes, with none of this.</li>
@@ -295,7 +296,7 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
             if (resizer.isAllMigrated()) {
 
                 // copied in full - and not ended yet: the worker may still write a batch the table took over from it
-                if (occupied >= calculateBlockThreshold(resizer.getNewMask())) {
+                if (occupied >= newArrayWaitThreshold(resizer.getNewMask())) {
                     // no resize can start until the switch: wait for the worker before the new array fills up
                     awaitWorkerBatch();
                 }
@@ -1074,6 +1075,19 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
 
     private long calculateBlockThreshold(int mask) {
         return (int) ((mask + 1) * blockThresholdPerc);
+    }
+
+    /**
+     * @return keys the new array takes before the switch - no resize can start until then, so a put that finds this
+     * many waits for the worker
+     */
+    private long newArrayWaitThreshold(int newMask) {
+        final int capacity = newMask + 1;
+        // two slots stay free, as in HashingUtils.maxEntries
+        final long threshold = Math.min(calculateBlockThreshold(newMask), capacity - 2L);
+        return capacity == maxCapacity
+                ? Math.min(threshold, HashingUtils.maxEntries(capacity, maxLoad))
+                : threshold;
     }
 
     /*
