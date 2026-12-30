@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
@@ -66,6 +67,20 @@ public class CpuAffinityTest {
     }
 
     @Test
+    public void queryingAHeldCoreLeavesItAlone() throws IOException {
+        final CpuLockFiles files = new CpuLockFiles(CpuAffinity.lockDir(System.getProperty("affinity.lockDir")));
+        try (CpuAffinity affinity = CpuAffinity.acquireCore(0)) {
+            assertTrue(affinity.isPinned());
+            final String mask = allowedCpus();
+            final FileTime modified = Files.getLastModifiedTime(files.file(0));
+            assertEquals(affinity.core(), CpuAffinity.coreOf(0));
+            assertEquals(mask, allowedCpus());
+            assertEquals(modified, Files.getLastModifiedTime(files.file(0)));
+            assertThrows(IllegalStateException.class, () -> CpuAffinity.acquireCpu(0));
+        }
+    }
+
+    @Test
     public void siblingIsReservedWithItsCore() throws InterruptedException {
         try (CpuAffinity affinity = CpuAffinity.acquireCore(0)) {
             final int sibling = affinity.core().nextSetBit(1);
@@ -80,12 +95,14 @@ public class CpuAffinityTest {
     @Test
     public void cpuPinsAndRestores() throws IOException {
         final String before = allowedCpus();
+        final BitSet core = CpuAffinity.coreOf(0);
         final BitSet onlyCpu0 = new BitSet();
         onlyCpu0.set(0);
         try (CpuAffinity affinity = CpuAffinity.acquireCpu(0)) {
             assertTrue(affinity.toString(), affinity.isPinned());
             assertEquals(0, affinity.cpu());
             assertEquals(onlyCpu0, affinity.core());
+            assertEquals(core, CpuAffinity.coreOf(0));
             if (LINUX) assertEquals("0", allowedCpus());
         }
         assertEquals(before, allowedCpus());

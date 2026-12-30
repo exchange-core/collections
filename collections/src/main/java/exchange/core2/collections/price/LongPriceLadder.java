@@ -217,7 +217,20 @@ public final class LongPriceLadder {
     }
 
     private long absoluteCost(long quantity, long relative) {
-        return Math.addExact(Math.multiplyExact(lowestTick, quantity), relative);
+        // A negative base product can underflow even though adding the nonnegative relative cost brings
+        // the result back into the long range. Keep both words of the signed 128-bit product until the sum
+        // is complete, without allocating a BigInteger on the query path.
+        final long base = lowestTick * quantity;
+        long high = Math.multiplyHigh(lowestTick, quantity);
+        final long cost = base + relative;
+        if (Long.compareUnsigned(cost, base) < 0) {
+            high++; // carry from the low word
+        }
+        // A signed long fits precisely when the high word is the sign extension of the result.
+        if (high != (cost >> 63)) {
+            throw new ArithmeticException("long overflow");
+        }
+        return cost;
     }
 
     /** Sum of (tick - lowestTick) over the lowest quantity lots; zero for zero. */
@@ -269,6 +282,12 @@ public final class LongPriceLadder {
             }
         }
         return lowestTick + index;
+    }
+
+    @Override
+    public String toString() {
+        return "LongPriceLadder{lowestTick=" + lowestTick + ", highestTick=" + highestTick
+                + ", totalVolume=" + total + ", keepsCosts=" + keepsCosts() + '}';
     }
 
     private int index(long tick) {

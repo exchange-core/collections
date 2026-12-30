@@ -2,6 +2,7 @@ package exchange.core2.collections.price;
 
 import org.junit.Test;
 
+import java.math.BigInteger;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -158,6 +159,101 @@ public class LongPriceLadderTest {
     }
 
     @Test
+    public void negativeBaseProductMayUnderflowEvenWhenTheFinalCostFits() {
+        final long first = Long.MIN_VALUE / 2 - 1;
+        final var ladder = LongPriceLadder.withCosts(first, 3);
+        ladder.setVolume(first, 1);
+        ladder.setVolume(first + 2, 1);
+
+        // The relative cost cancels the underflow of first * 2 exactly.
+        assertEquals(Long.MIN_VALUE, ladder.costFromLow(2));
+        assertEquals(Long.MIN_VALUE, ladder.costFromHigh(2));
+        assertEquals(first, ladder.costFromLow(1));
+        assertEquals(first + 2, ladder.costFromHigh(1));
+
+        ladder.setVolume(first, 0);
+        ladder.addVolume(first + 2, 1);
+        assertEquals(Long.MIN_VALUE + 2, ladder.costFromLow(2));
+        assertEquals(Long.MIN_VALUE + 2, ladder.costFromHigh(2));
+    }
+
+    @Test
+    public void costStillThrowsWhenTheFinalSumIsOutsideALong() {
+        final long first = Long.MIN_VALUE / 2 - 1;
+        final var low = LongPriceLadder.withCosts(first, 3);
+        low.setVolume(first, 1);
+        low.setVolume(first + 1, 1);
+        // The relative sum is one short of bringing the total into the long range.
+        assertThrows(ArithmeticException.class, () -> low.costFromLow(2));
+        assertThrows(ArithmeticException.class, () -> low.costFromHigh(2));
+
+        final long median = Long.MAX_VALUE / 2;
+        final var high = LongPriceLadder.withCosts(median, 2);
+        high.setVolume(median, 1);
+        high.setVolume(median + 1, 1);
+        assertEquals(Long.MAX_VALUE, high.costFromLow(2));
+        assertEquals(Long.MAX_VALUE, high.costFromHigh(2));
+        high.setVolume(median, 0);
+        high.addVolume(median + 1, 1);
+        assertThrows(ArithmeticException.class, () -> high.costFromLow(2));
+        assertThrows(ArithmeticException.class, () -> high.costFromHigh(2));
+    }
+
+    @Test
+    public void costNearLongBoundsMatchesAnExactIntegerOracle() {
+        final var random = new Random(821);
+        final long[] levels = new long[8];
+        for (int i = 0; i < 500; i++) {
+            // Exercise products just above and below the signed boundaries, not only individual tick prices.
+            final long quantity = random.nextLong(16) + 1;
+            final long boundary = i % 2 == 0 ? Long.MIN_VALUE / quantity : Long.MAX_VALUE / quantity;
+            // Keep the 8-tick range representable even when quantity == 1.
+            final long clamped = Math.max(Long.MIN_VALUE + 8, Math.min(Long.MAX_VALUE - 16, boundary));
+            final long first = clamped + random.nextInt(-8, 9);
+            final var ladder = LongPriceLadder.withCosts(first, levels.length);
+            long total = 0;
+            for (int j = 0; j < levels.length; j++) {
+                levels[j] = random.nextLong(5);
+                total += levels[j];
+                ladder.setVolume(first + j, levels[j]);
+            }
+            if (total < quantity) {
+                final long extra = quantity - total;
+                ladder.addVolume(first, extra);
+                levels[0] += extra;
+            }
+            assertExactCost(first, levels, quantity, true, ladder);
+            assertExactCost(first, levels, quantity, false, ladder);
+        }
+    }
+
+    private static void assertExactCost(long first, long[] levels, long quantity, boolean fromLow,
+                                        LongPriceLadder ladder) {
+        BigInteger expected = BigInteger.ZERO;
+        long remaining = quantity;
+        for (int k = 0; k < levels.length && remaining > 0; k++) {
+            final int j = fromLow ? k : levels.length - 1 - k;
+            final long take = Math.min(remaining, levels[j]);
+            expected = expected.add(BigInteger.valueOf(first + j).multiply(BigInteger.valueOf(take)));
+            remaining -= take;
+        }
+        final long cost;
+        try {
+            cost = expected.longValueExact();
+        } catch (ArithmeticException e) {
+            assertThrows(ArithmeticException.class, () -> {
+                if (fromLow) {
+                    ladder.costFromLow(quantity);
+                } else {
+                    ladder.costFromHigh(quantity);
+                }
+            });
+            return;
+        }
+        assertEquals(cost, fromLow ? ladder.costFromLow(quantity) : ladder.costFromHigh(quantity));
+    }
+
+    @Test
     public void rejectedUpdatesLeaveAllAggregatesUnchanged() {
         final var ladder = new LongPriceLadder(Long.MIN_VALUE, 3);
         ladder.setVolume(Long.MIN_VALUE, Long.MAX_VALUE);
@@ -172,5 +268,16 @@ public class LongPriceLadderTest {
         assertThrows(NoSuchElementException.class, () -> ladder.priceFromHigh(1));
         assertThrows(IllegalArgumentException.class, () -> ladder.priceFromLow(0));
         assertThrows(ArithmeticException.class, () -> new LongPriceLadder(Long.MAX_VALUE, 2));
+}
+
+@Test
+public void toStringSummarizesRangeAndTotal() {
+    assertEquals("LongPriceLadder{lowestTick=100, highestTick=109, totalVolume=0, keepsCosts=false}",
+                new LongPriceLadder(100, 10).toString());
+    final var ladder = LongPriceLadder.withCosts(100, 10);
+    ladder.setVolume(103, 7);
+    ladder.addVolume(105, 3);
+    assertEquals("LongPriceLadder{lowestTick=100, highestTick=109, totalVolume=10, keepsCosts=true}",
+                ladder.toString());
     }
 }

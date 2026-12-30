@@ -341,6 +341,12 @@ public final class LongIndexedEventQueue {
         return size() == 0;
     }
 
+    @Override
+    public String toString() {
+        return "LongIndexedEventQueue{size=" + size() + (isEmpty() ? "" : ", firstId=" + firstId()
+                + ", firstTime=" + firstTime() + ", firstPriority=" + firstPriority()) + '}';
+    }
+
     /** Drops all events, retains capacity and restarts the insertion sequence. */
     public void clear() {
         events.clear();

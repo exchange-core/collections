@@ -174,6 +174,12 @@ public final class LongSequenceBuffer {
         exhausted = false;
     }
 
+    @Override
+    public String toString() {
+        return "LongSequenceBuffer{size=" + size + ", capacity=" + values.length
+                + ", nextExpected=" + (exhausted ? "none" : expected) + '}';
+    }
+
     private void checkNotDraining() {
         if (draining) {
             throw new IllegalStateException("cannot mutate the buffer from its drain callback");

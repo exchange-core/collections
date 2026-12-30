@@ -299,6 +299,27 @@ public class ProcessPlacementTest {
         assertThrows(NumberFormatException.class, () -> ProcessPlacement.parseSize(""));
         assertThrows(NumberFormatException.class, () -> ProcessPlacement.parseSize("g"));
         assertThrows(NumberFormatException.class, () -> ProcessPlacement.parseSize("many"));
+        assertThrows(NumberFormatException.class, () -> ProcessPlacement.parseSize("32gb"));
+    }
+
+    @Test
+    public void refusesNegativeSizes() {
+        assertEquals(0, ProcessPlacement.parseSize("0"));
+        assertEquals(0, ProcessPlacement.parseSize("0g"));
+        for (String size : List.of("-1", "-5g", "-17179869184g")) {
+            assertThrows(size, NumberFormatException.class, () -> ProcessPlacement.parseSize(size));
+        }
+    }
+
+    @Test
+    public void refusesSizesThatDoNotFitALong() {
+        assertEquals(Long.MAX_VALUE, ProcessPlacement.parseSize("9223372036854775807"));
+        assertEquals(8589934591L << 30, ProcessPlacement.parseSize("8589934591g"));
+        assertEquals(8388607L << 40, ProcessPlacement.parseSize("8388607t"));
+        for (String size : List.of("9223372036854775808", "9007199254740992k", "8589934592g", "9000000000g",
+                "17179869184g", "8388608t")) {
+            assertThrows(size, NumberFormatException.class, () -> ProcessPlacement.parseSize(size));
+        }
     }
 
     @Test

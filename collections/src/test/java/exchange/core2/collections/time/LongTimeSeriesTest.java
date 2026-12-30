@@ -77,6 +77,15 @@ public class LongTimeSeriesTest {
     }
 
     @Test
+    public void toStringSummarizesSizeAndCapacity() {
+        assertEquals("LongTimeSeries{size=0, capacity=2, fixed=false}", new LongTimeSeries(2).toString());
+        final var s = LongTimeSeries.fixedCapacity(3);
+        s.append(1, 10);
+        s.append(2, 20);
+        assertEquals("LongTimeSeries{size=2, capacity=3, fixed=true}", s.toString());
+    }
+
+    @Test
     public void fullAndOutOfOrderAppendsPreserveHistory() {
         final var s = LongTimeSeries.fixedCapacity(1);
         s.append(0, 5);
