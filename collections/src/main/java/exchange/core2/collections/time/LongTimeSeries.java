@@ -97,6 +97,11 @@ public final class LongTimeSeries {
         return size;
     }
 
+    @Override
+    public String toString() {
+        return "LongTimeSeries{size=" + size + ", capacity=" + times.length + ", fixed=" + fixed + '}';
+    }
+
     /** Replays [fromIndex, current size), in insertion order. Later appends are outside this cursor's range. */
     public Cursor cursor(int fromIndex) {
         Objects.checkFromIndexSize(fromIndex, 0, size);

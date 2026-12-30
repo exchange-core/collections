@@ -388,6 +388,23 @@ public final class CpuAffinity implements AutoCloseable {
         return (BitSet) held.clone();
     }
 
+    /**
+     * The logical CPUs sharing this CPU's physical core, including it. Returns a fresh set even when the core is
+     * held, without pinning the calling thread or reserving CPUs. Only the CPU itself if the platform does not
+     * report siblings, empty for a negative CPU.
+     */
+    public static BitSet coreOf(int cpu) {
+        return coreOf(cpu, PLATFORM);
+    }
+
+    static BitSet coreOf(int cpu, AffinityPlatform platform) {
+        final BitSet core = new BitSet();
+        if (cpu < 0) return core;
+        core.set(cpu);
+        if (platform != null) core.or(platform.coreOf(cpu));
+        return core;
+    }
+
     public boolean isPinned() {
         return cpu >= 0;
     }

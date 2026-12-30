@@ -23,6 +23,32 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
 
+/**
+ * Order book of one symbol.
+ * <p>
+ * <b>Commands.</b> {@code newOrder}, {@code cancelOrder}, {@code reduceOrder} and {@code moveOrder} read their fields
+ * from {@code buffer}, one after another without padding. The first field, {@code uid}, is at the {@code offset} passed
+ * to the method. The command type and the symbol are not part of the message.
+ * <p>
+ * <b>Response.</b> The result is written to the results buffer given to the implementation, from offset 0:
+ * <p>
+ * |---short resultCode---|---int endOffset---|---events---|
+ * <p>
+ * {@code resultCode} is one of the {@code MATCHING_} constants. {@code endOffset} is the offset after the last event; it
+ * equals {@link #RESPONSE_FIRST_MSG_OFFSET} if there are no events. Each event starts with its type:
+ * <ul>
+ * <li>{@link #MATCHER_EVENT_TRADE}:
+ * |---byte eventType---|---byte takerCompleted---|---byte makerCompleted---|---long makerOrderId---|
+ * |---long makerUid---|---long size---|---long price---|---long bidderHoldPrice---|</li>
+ * <li>{@link #MATCHER_EVENT_REDUCE}:
+ * |---byte eventType---|---byte orderCompleted---|---byte isBid---|---long reducedSize---|
+ * |---long price---|---long reservedBidPrice---|</li>
+ * <li>{@link #MATCHER_EVENT_REJECT}:
+ * |---byte eventType---|---long rejectedSize---|---long price---|---long bidderHoldPrice---|</li>
+ * </ul>
+ * The flags {@code takerCompleted}, {@code makerCompleted}, {@code orderCompleted} and {@code isBid} are 1 for true and
+ * 0 for false.
+ */
 public interface IOrderBook<S extends ISymbolSpecification> extends StateHash {
 
     /**
@@ -35,8 +61,8 @@ public interface IOrderBook<S extends ISymbolSpecification> extends StateHash {
      * <p>
      * Rejection chain attached in case of error (to simplify risk handling)
      * <p>
-     * |---byte orderCommandType---|---long uid---|---long orderId---|---long price---|
-     * |---long size---|---byte orderAction---|---byte orderType---|---int productCode---|
+     * |---long uid---|---long orderId---|---long price---|---long reservedBidPrice---|
+     * |---long size---|---byte orderAction---|---byte orderType---|
      */
     void newOrder(DirectBuffer buffer, int offset);
 
@@ -45,7 +71,7 @@ public interface IOrderBook<S extends ISymbolSpecification> extends StateHash {
      * <p>
      * fills cmd.action  with original original order action
      * <p>
-     * |---byte orderCommandType---|---long uid---|---long orderId---|---int productCode---|
+     * |---long uid---|---long orderId---|
      */
     void cancelOrder(DirectBuffer buffer, int offset);
 
@@ -54,19 +80,20 @@ public interface IOrderBook<S extends ISymbolSpecification> extends StateHash {
      * <p>
      * fills cmd.action  with original  order action
      * <p>
-     * |---byte orderCommandType---|---long uid---|---long orderId---|---long reduceSize---|
-     * |---int productCode---|
+     * |---long uid---|---long orderId---|---long reduceSize---|
      */
     void reduceOrder(DirectBuffer buffer, int offset);
 
     /**
      * Move order
      * <p>
-     * newPrice - new price (if 0 or same - order will not moved)
+     * newPrice - new price. The order goes to the back of the queue, also if the price is the same.
+     * On an exchange symbol, a bid cannot move above its reserved bid price
+     * ({@link #MATCHING_MOVE_FAILED_PRICE_OVER_RISK_LIMIT}). There is no other check: 0 is accepted as a price.
+     * <p>
      * fills cmd.action  with original original order action
      * <p>
-     * |---byte orderCommandType---|---long uid---|---long orderId---|---long newPrice---|
-     * |---int productCode---|
+     * |---long uid---|---long orderId---|---long newPrice---|
      */
     void moveOrder(DirectBuffer buffer, int offset);
 
@@ -79,7 +106,11 @@ public interface IOrderBook<S extends ISymbolSpecification> extends StateHash {
     // testing only ?
     IOrder getOrderById(long orderId);
 
-    // testing only - validateInternalState without changing state
+    /**
+     * Check internal consistency without changing the order book, for diagnostics and tests.
+     *
+     * @throws IllegalStateException if the order index, price levels or remaining quantities are inconsistent
+     */
     void validateInternalState();
 
     /**
