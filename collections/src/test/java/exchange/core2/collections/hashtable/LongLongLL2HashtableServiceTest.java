@@ -135,7 +135,7 @@ public class LongLongLL2HashtableServiceTest {
 
     private static void forgetTableInTheMiddleOfAMigration(MigrationService service) throws InterruptedException {
         final java.lang.ref.WeakReference<LongLongLL2Hashtable> ref = new java.lang.ref.WeakReference<>(
-                fillUpToAMigration(table(service, 1000, 0)));
+                startCopying(service));
         for (int i = 0; i < 100 && !ref.refersTo(null); i++) {
             System.gc();
             Thread.sleep(10);
@@ -143,12 +143,23 @@ public class LongLongLL2HashtableServiceTest {
         assertTrue("the table was collected", ref.refersTo(null));
     }
 
-    private static LongLongLL2Hashtable fillUpToAMigration(LongLongLL2Hashtable table) {
-        for (long key = 1; key <= 1400; key++) {
-            table.put(key, key);
+    private static LongLongLL2Hashtable startCopying(MigrationService service) throws InterruptedException {
+        final LongLongLL2Hashtable table = requestAnArray(table(service, 1000, 0));
+        final MigrationService.Slot slot = service.slots()[0];
+        slot.serveAllocation(); // claim the request unless the worker already has
+
+        // Once the request is claimed, the slot has work again only when the table starts copying.
+        // Stop accessing the table then, so it cannot authorize the rest of the migration.
+        for (int i = 0; i < 100; i++) {
+            table.get(1L ^ table.seed()); // take the new array if it is ready
+            if (slot.hasWork(true)) {
+                slot.serve(true); // copy a segment if the worker has not taken it
+                assertTrue(table.migrationInProgress());
+                return table;
+            }
+            Thread.sleep(10); // the worker is still allocating
         }
-        assertTrue(table.migrationInProgress());
-        return table;
+        throw new AssertionError("copying did not start");
     }
 
     /**
