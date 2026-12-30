@@ -455,6 +455,107 @@ public class LongLongLL2HashtableServiceTest {
         assertSame(Boolean.TRUE, interruptedAtEnd.get());
     }
 
+    private static final int AFTER_FINISH = 0;
+    private static final int AFTER_FOR_EACH = 1;
+    private static final int AFTER_KEYS_STREAM = 2;
+    private static final int AFTER_VALUES_STREAM = 3;
+
+    /** finishMigration() after every put: the table must still grow and hold every key. */
+    @Test(timeout = 60_000)
+    public void put_after_finish_migration_still_grows_with_a_running_service() {
+        try (MigrationService service = MigrationService.builder().start()) {
+            checkGrowsWithEveryPut(service, AFTER_FINISH);
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void put_after_finish_migration_still_grows_without_a_worker() {
+        final MigrationService noWorker = new MigrationService();
+        checkGrowsWithEveryPut(noWorker, AFTER_FINISH);
+        noWorker.close();
+    }
+
+    @Test(timeout = 60_000)
+    public void for_each_after_every_put_still_grows() {
+        try (MigrationService service = MigrationService.builder().start()) {
+            checkGrowsWithEveryPut(service, AFTER_FOR_EACH);
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void keys_stream_after_every_put_still_grows() {
+        try (MigrationService service = MigrationService.builder().start()) {
+            checkGrowsWithEveryPut(service, AFTER_KEYS_STREAM);
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void values_stream_after_every_put_still_grows() {
+        try (MigrationService service = MigrationService.builder().start()) {
+            checkGrowsWithEveryPut(service, AFTER_VALUES_STREAM);
+        }
+    }
+
+    private static void checkGrowsWithEveryPut(MigrationService service, int afterEachPut) {
+        final LongLongLL2Hashtable table = LongLongLL2Hashtable.builder().migrationService(service)
+                .expectedSize(10).syncResizeBelow(0).missingValue(-1L).build();
+        try {
+            final int initialCapacity = table.capacity();
+            final long keys = 300;
+            for (long key = 1; key <= keys; key++) {
+                assertEquals("put " + key, -1L, table.put(key, key * 10));
+                switch (afterEachPut) {
+                    case AFTER_FINISH:
+                        table.finishMigration();
+                        break;
+                    case AFTER_FOR_EACH:
+                        table.forEach((k, v) -> { });
+                        break;
+                    case AFTER_KEYS_STREAM:
+                        assertEquals("keys after put " + key, key, table.keysStream().count());
+                        break;
+                    default:
+                        assertEquals("values after put " + key, key, table.valuesStream().count());
+                        break;
+                }
+            }
+            assertTrue("capacity did not grow: " + initialCapacity + " -> " + table.capacity(),
+                    table.capacity() > initialCapacity);
+            assertEquals(keys, table.size());
+            for (long key = 1; key <= keys; key++) {
+                assertEquals("get " + key, key * 10, table.get(key));
+            }
+            assertEquals(-1L, table.get(keys + 1));
+            table.integrityCheck();
+        } finally {
+            table.close();
+        }
+    }
+
+    /** clear() empties the table without copying an in-flight migration; it stays usable and grows again. */
+    @Test(timeout = 60_000)
+    public void clear_drops_an_in_flight_migration_and_the_table_stays_usable() {
+        try (MigrationService service = MigrationService.builder().start()) {
+            final LongLongLL2Hashtable table = table(service, 1000, 0);
+            for (long key = 1; !table.migrationInProgress(); key++) {
+                table.put(key, key);
+            }
+            table.clear();
+            assertFalse(table.migrationInProgress());
+            assertEquals(0, table.size());
+            table.integrityCheck();
+            for (long key = 1; key <= 3000; key++) {
+                table.put(key, key);
+            }
+            assertEquals(3000, table.size());
+            for (long key = 1; key <= 3000; key++) {
+                assertEquals(key, table.get(key));
+            }
+            table.integrityCheck();
+            table.close();
+        }
+    }
+
     private static LongLongLL2Hashtable table(MigrationService service, int expectedSize, int syncResizeBelow) {
         return LongLongLL2Hashtable.builder().migrationService(service).expectedSize(expectedSize)
                 .syncResizeBelow(syncResizeBelow).build();

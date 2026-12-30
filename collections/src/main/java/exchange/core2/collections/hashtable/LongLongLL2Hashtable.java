@@ -989,14 +989,23 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
      * can work with a single consistent array: authorizes the rest, then copies what the worker
      * does not take, or waits for the segment it is copying - takes it over if the worker stalls, and then waits
      * until the worker has left the batch it was writing.
+     * <p>
+     * At the block threshold a requested array is taken (or allocated) and the migration is started and finished:
+     * the table cannot wait any longer, the next put may find no free slot.
      */
     private void blockOnResizing() {
 
         if (allocating) {
-            // array requested, no migration started yet - drop the request (an array allocated late is dropped too);
-            // resize() is triggered again by the next put of a new key
-            slot.abandonArray(allocationRequest);
-            allocating = false;
+            if (occupied >= blockThreshold) {
+                // the table is at the block threshold: it needs the new array now, so take the allocated one (or
+                // allocate it) and start the migration; it is finished below
+                startCopying(arrayAtBlockThreshold());
+            } else {
+                // array requested, no migration started yet - drop the request (an array allocated late is dropped
+                // too); resize() is triggered again by the next put of a new key
+                slot.abandonArray(allocationRequest);
+                allocating = false;
+            }
         }
 
         if (resizer != null) {
@@ -1080,7 +1089,18 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
      */
     @Override
     public void clear() {
-        blockOnResizing();
+        // the table is emptied anyway: do not copy the entries of an in-flight migration first
+        if (allocating) {
+            slot.abandonArray(allocationRequest);
+            allocating = false;
+        }
+        if (resizer != null) {
+            // the worker leaves the resizer; a batch it is still writing goes into the new array, which is dropped
+            resizer.finish();
+            slot.endCopying();
+            knownProgressCached = -1;
+            resizer = null;
+        }
         LinearProbing.clear(data, missingValue);
         occupied = 0;
         hasZeroKey = false;
