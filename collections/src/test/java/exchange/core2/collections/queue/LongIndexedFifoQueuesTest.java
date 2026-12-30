@@ -42,6 +42,18 @@ public class LongIndexedFifoQueuesTest {
     }
 
     @Test
+    public void toStringCountsEntriesAndQueues() {
+        final var b = new LongIndexedFifoQueues(4, 8, 3);
+        assertEquals("LongIndexedFifoQueues{size=0, queueCount=0, entryFields=3}", b.toString());
+        b.append(10, 1, 100);
+        b.append(10, 2, 200);
+        b.getOrCreateQueue(11); // retained, so it counts while it is empty
+        assertEquals("LongIndexedFifoQueues{size=2, queueCount=2, entryFields=3}", b.toString());
+        b.clear();
+        assertEquals("LongIndexedFifoQueues{size=0, queueCount=0, entryFields=3}", b.toString());
+    }
+
+    @Test
     public void repricedLevelsCanReturnToAutomaticRecycling() {
         final var book = LongIndexedFifoQueues.fixedCapacity(2, 1);
         book.append(0, 1, 100);

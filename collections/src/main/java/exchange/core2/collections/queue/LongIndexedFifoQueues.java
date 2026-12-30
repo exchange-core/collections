@@ -376,6 +376,12 @@ public final class LongIndexedFifoQueues {
         return queues.size();
     }
 
+    @Override
+    public String toString() {
+        return "LongIndexedFifoQueues{size=" + size() + ", queueCount=" + queueCount()
+                + ", entryFields=" + entryFields() + '}';
+    }
+
     /** Removes every queue and entry, retaining the allocated capacity. */
     public void clear() {
         entries.clear();

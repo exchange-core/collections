@@ -15,6 +15,18 @@
 - **`LongPriceLadder.clear()`** resets all volume and cost aggregates without reallocating the ladder, for rebuilding
   from a market-data snapshot.
 
+### Fixed
+
+- **`OrderBookNaiveImpl.validateInternalState()` checks the whole resting book.** It now verifies the
+  correspondence between the ID index and price levels, order prices and sides, filled sizes, non-empty
+  levels and an uncrossed spread, in addition to level volumes. Failures name the affected order or level.
+  Tests cover corrupted state on both sides and fixed-seed random command sequences.
+- **Matcher events no longer overwrite the order-book result code.** `OrderBookNaiveImpl` started writing
+  events at offset 0 of the response buffer, over the result code and the end offset. Events now start at
+  `RESPONSE_FIRST_MSG_OFFSET` (6), so the code of a command that produced events can be read, and a response
+  without events has an end offset of 6.
+- `LongPriceLadder` cost queries no longer throw when a negative intermediate product underflows but the final cost fits a long.
+
 ## 0.9.0 (2026-12-07)
 
 `collections-core` is `collections` again, and three experimental collections that another thread reads as of a

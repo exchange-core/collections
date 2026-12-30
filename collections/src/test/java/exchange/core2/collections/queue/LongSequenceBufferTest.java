@@ -42,6 +42,21 @@ public class LongSequenceBufferTest {
     }
 
     @Test
+    public void toStringShowsTheWindowAlsoAfterTheFinalSequence() {
+        final var b = new LongSequenceBuffer(3, 100);
+        assertEquals("LongSequenceBuffer{size=0, capacity=3, nextExpected=100}", b.toString());
+        b.offer(100, 1);
+        b.offer(102, 3);
+        assertEquals("LongSequenceBuffer{size=2, capacity=3, nextExpected=100}", b.toString());
+        assertEquals(1, b.drainContiguous((s, v) -> { }, 3));
+        assertEquals("LongSequenceBuffer{size=1, capacity=3, nextExpected=101}", b.toString());
+        b.reset(Long.MAX_VALUE);
+        b.offer(Long.MAX_VALUE, 1);
+        assertEquals(1, b.drainContiguous((s, v) -> { }, 1));
+        assertEquals("LongSequenceBuffer{size=0, capacity=3, nextExpected=none}", b.toString());
+    }
+
+    @Test
     public void randomOffersAndBoundedDrainsMatchSortedReferenceAcrossWraps() {
         final int capacity = 11;
         final var b = new LongSequenceBuffer(capacity, -20);
