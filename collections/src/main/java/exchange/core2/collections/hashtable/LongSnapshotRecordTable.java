@@ -223,6 +223,12 @@ public final class LongSnapshotRecordTable {
         return size;
     }
 
+    @Override
+    public String toString() {
+        return "LongSnapshotRecordTable{size=" + size + ", fields=" + fields
+                + ", shards=" + directory.length + '}';
+    }
+
     /**
      * Captures the current records with the caller's sequence label, normally after committing that event. Takes
      * O(directory entries): the shards the closed snapshots release are reused one by one as writes need copies.
