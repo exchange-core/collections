@@ -54,7 +54,7 @@ tests all of them, `release:perform` deploys the ones named in `release.modules`
 with the parent pom:
 
 ```bash
-mvn release:prepare -DreleaseVersion=0.10.0 -DdevelopmentVersion=0.11.0-SNAPSHOT
+mvn release:prepare -DreleaseVersion=0.11.0 -DdevelopmentVersion=0.12.0-SNAPSHOT
 mvn release:perform -Drelease.modules="-pl collections -am"
 ```
 
