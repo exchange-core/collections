@@ -223,6 +223,8 @@ takes the portion over. It copies the worker's batch again — the same entries 
 the rest. The worker, back on a core, finishes writing that batch, finds its CAS failed and stops; until
 then the table leaves those entries (at most 32) as they are: a new value for one of them, or a removal in
 their cluster, waits for the worker, and the migration ends - the table switches arrays - only after it.
+A put that finds the new array at 90% load before that waits for the worker too. Small arrays wait earlier,
+with two slots still free, and so does an array at `maxCapacity` with a `maxLoad` below 0.9: at `maxLoad`.
 A put that brings the old array to 90% load allocates the new array itself if the worker has not started
 it. So a busy, slow, preempted or absent worker costs the application the work, not a wait for it.
 
@@ -238,6 +240,7 @@ finishes the migration.
 | `put` that reaches the start of the migration | copies the cluster before it into the new array, on the calling thread |
 | `put` that brings the old array to 90% load | the whole rest of the migration: copies it, or waits for the segment the worker is copying (as above); allocates the new array if the worker has not started it |
 | a new value for one of the ≤32 entries of a batch taken over from a stalled worker, or a removal in their cluster | waits until the worker runs again and has written the batch |
+| `put` with the new array at 90% load (earlier in small arrays, or at `maxCapacity` with a lower `maxLoad`) while a batch taken over is not written yet | the same wait: no resize can start before the switch |
 | the compound operations, `getOrDefault` | made of the basic operations: two or three lookups |
 | `clear`, `forEach`, the streams, `ensureCapacity` beyond the new capacity, `finishMigration`, `close` | finish the migration first: the copying of everything left |
 | the operations that start and end a migration | a request in the table's slot of the service: volatile writes, an unpark if the worker sleeps |

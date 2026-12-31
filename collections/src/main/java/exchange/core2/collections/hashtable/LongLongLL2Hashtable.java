@@ -23,7 +23,9 @@ import static exchange.core2.collections.hashtable.HashingUtils.SEED;
  *     right now: a segment the worker has not taken yet is copied by the table itself, and so is one the worker
  *     stopped copying - preempted, say - for ~2us. The entries of the batch the worker was writing then, at most 32,
  *     stay as they are until the worker runs again: a removal there or a new value for one of them waits for it, a
- *     migration that ends before ends with the next operation after it. A put whose probe reaches the
+ *     migration that ends before ends with the next operation after it - a put waits for the worker if the new
+ *     array is at 90% load by then, or earlier: a small array keeps two slots free, and one at the maximum capacity
+ *     takes no more keys than {@link Builder#maxLoad} allows. A put whose probe reaches the
  *     start of the migration copies the cluster before it on the calling thread. A put that brings the old array to
  *     90% load before the migration ends waits for all of it - and allocates the new array itself if the worker has
  *     not started it. {@link Builder#fixedCapacity} makes a table that never resizes, with none of this.</li>
@@ -121,7 +123,7 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
         this.blockThresholdPerc = 0.90f;
         this.mask = (this.data.length / 2) - 1;
         this.upsizeThreshold = calculateUpsizeThreshold();
-        this.blockThreshold = calculateBlockThreshold();
+        this.blockThreshold = calculateBlockThreshold(mask);
         // last: the service holds the table weakly, and nothing else of it
         this.slot = builder.migrationService.register(this, missingValue);
     }
@@ -294,6 +296,10 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
             if (resizer.isAllMigrated()) {
 
                 // copied in full - and not ended yet: the worker may still write a batch the table took over from it
+                if (occupied >= newArrayWaitThreshold(resizer.getNewMask())) {
+                    // no resize can start until the switch: wait for the worker before the new array fills up
+                    awaitWorkerBatch();
+                }
                 switchToNewArray();
 
             } else if (occupied >= blockThreshold) {
@@ -717,7 +723,7 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
         data = new HashtableResizer(data, missingValue).resizeSync();
         mask = mask * 2 + 1;
         upsizeThreshold = calculateUpsizeThreshold();
-        blockThreshold = calculateBlockThreshold();
+        blockThreshold = calculateBlockThreshold(mask);
     }
 
     /** starts the migration once the worker has allocated the new array */
@@ -1055,7 +1061,7 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
         this.data = resizer.getNewDataArray();
         mask = mask * 2 + 1;
         upsizeThreshold = calculateUpsizeThreshold();
-        blockThreshold = calculateBlockThreshold();
+        blockThreshold = calculateBlockThreshold(mask);
         resizer = null;
 
         if (VERIFY_AFTER_MIGRATION) {
@@ -1067,8 +1073,21 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
         return (int) ((mask + 1) * upsizeThresholdPerc);
     }
 
-    private long calculateBlockThreshold() {
+    private long calculateBlockThreshold(int mask) {
         return (int) ((mask + 1) * blockThresholdPerc);
+    }
+
+    /**
+     * @return keys the new array takes before the switch - no resize can start until then, so a put that finds this
+     * many waits for the worker
+     */
+    private long newArrayWaitThreshold(int newMask) {
+        final int capacity = newMask + 1;
+        // two slots stay free, as in HashingUtils.maxEntries
+        final long threshold = Math.min(calculateBlockThreshold(newMask), capacity - 2L);
+        return capacity == maxCapacity
+                ? Math.min(threshold, HashingUtils.maxEntries(capacity, maxLoad))
+                : threshold;
     }
 
     /*
@@ -1277,7 +1296,7 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
                 data = HashtableResizer.rehash(data, capacity, missingValue);
                 mask = capacity - 1;
                 upsizeThreshold = calculateUpsizeThreshold();
-                blockThreshold = calculateBlockThreshold();
+                blockThreshold = calculateBlockThreshold(mask);
             }
         }
     }
