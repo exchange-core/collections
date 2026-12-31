@@ -10,6 +10,11 @@
   long. The `PLACE_OFFSET_*` constants are copied into the calling code at compile time, so a compiled
   encoder must be rebuilt against this release and any hand-written encoder updated.
 
+### Added
+
+- **`LongPriceLadder.clear()`** resets all volume and cost aggregates without reallocating the ladder, for rebuilding
+  from a market-data snapshot.
+
 ### Fixed
 
 - **`OrderBookNaiveImpl.validateInternalState()` checks the whole resting book.** It now verifies the
