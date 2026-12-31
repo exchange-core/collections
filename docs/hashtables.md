@@ -239,7 +239,8 @@ finishes the migration.
 | `put` that brings the old array to 90% load | the whole rest of the migration: copies it, or waits for the segment the worker is copying (as above); allocates the new array if the worker has not started it |
 | a new value for one of the ≤32 entries of a batch taken over from a stalled worker, or a removal in their cluster | waits until the worker runs again and has written the batch |
 | the compound operations, `getOrDefault` | made of the basic operations: two or three lookups |
-| `clear`, `forEach`, the streams, `ensureCapacity` beyond the new capacity, `finishMigration`, `close` | finish the migration first: the copying of everything left |
+| `clear` | drops an in-flight migration without finishing it: abandons the array request or forgets the copying; empties the old array |
+| `forEach`, the streams, `ensureCapacity` beyond the new capacity, `finishMigration`, `close` | finish the migration first: the copying of everything left |
 | the operations that start and end a migration | a request in the table's slot of the service: volatile writes, an unpark if the worker sleeps |
 
 During a migration both arrays are alive: three times the memory of the old one. `fixedCapacity()` (or a
@@ -284,8 +285,10 @@ worker a core of its own.
 - `toString()` during a migration shows only the size
 - `ensureCapacity` beyond the capacity of an in-flight migration finishes it first
   (`finishMigration()`), then rehashes on the calling thread
-- `clear()`, `forEach()`, `keysStream()` and `valuesStream()` work on one array: an in-flight migration
-  is finished first (`finishMigration()`) — a pause, meant for the set-up, snapshots or tests
+- `clear()` works on the old array and drops an in-flight migration: an array request is abandoned, and the
+  copying is forgotten without finishing it — the worker writes only the new array, which is dropped.
+  `forEach()`, `keysStream()` and `valuesStream()` work on one array: an in-flight migration is finished first
+  (`finishMigration()`) — a pause, meant for the set-up, snapshots or tests
 - the application drives a migration: every operation authorizes the next segment once the current one is
   copied, whatever its key, and wakes the worker if it went to sleep while the application was quiet;
   `migrationInProgress()` tells whether one is in flight

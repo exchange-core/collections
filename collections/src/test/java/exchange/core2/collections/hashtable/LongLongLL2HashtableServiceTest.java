@@ -556,6 +556,36 @@ public class LongLongLL2HashtableServiceTest {
         }
     }
 
+    /** clear() after the copying has started forgets the resizer branch and the table stays usable. */
+    @Test(timeout = 60_000)
+    public void clear_after_copying_started_drops_the_migration_and_the_table_stays_usable() {
+        final MigrationService noWorker = new MigrationService();
+        final LongLongLL2Hashtable table = table(noWorker, 1000, 0);
+        try {
+            for (long key = 1; !table.migrationInProgress(); key++) {
+                table.put(key, key);
+            }
+            noWorker.serveOnce(); // allocate the new array
+            table.get(1L); // start the copying
+            assertTrue("copying did not start", table.toString().contains("migration in progress"));
+            table.clear();
+            assertFalse(table.migrationInProgress());
+            assertEquals(0, table.size());
+            table.integrityCheck();
+            for (long key = 1; key <= 3000; key++) {
+                table.put(key, key);
+            }
+            assertEquals(3000, table.size());
+            for (long key = 1; key <= 3000; key++) {
+                assertEquals(key, table.get(key));
+            }
+            table.integrityCheck();
+        } finally {
+            table.close();
+            noWorker.close();
+        }
+    }
+
     private static LongLongLL2Hashtable table(MigrationService service, int expectedSize, int syncResizeBelow) {
         return LongLongLL2Hashtable.builder().migrationService(service).expectedSize(expectedSize)
                 .syncResizeBelow(syncResizeBelow).build();

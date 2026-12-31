@@ -35,8 +35,10 @@ import static exchange.core2.collections.hashtable.HashingUtils.SEED;
  *     <li>Tables with fewer than {@code syncResizeBelow} entries (default {@value #DEFAULT_SYNC_RESIZE_BELOW}) resize
  *     synchronously, like {@link LongLongHashtable}.</li>
  *     <li>{@link #finishMigration()} finishes an in-flight migration; {@link #close()} too, leaves the service and
- *     makes the later resizes synchronous. {@link #clear()}, {@link #forEach}, {@link #keysStream()} and
- *     {@link #valuesStream()} finish an in-flight migration first - a pause, for the set-up, snapshots or tests.</li>
+ *     makes the later resizes synchronous. {@link #clear()} drops an in-flight migration without finishing it - an
+ *     array request is abandoned, and the copying is forgotten (the worker writes only the new array, which is
+ *     dropped). {@link #forEach}, {@link #keysStream()} and {@link #valuesStream()} finish an in-flight migration
+ *     first - a pause, for the set-up, snapshots or tests.</li>
  *     <li>Waits for the worker are bounded: past the hang timeout ({@link Builder#hangTimeout}, default 10s) an
  *     operation fails with {@link IllegalStateException} and the state of the migration, instead of hanging; a
  *     worker that failed is reported right away. The table stays consistent after such a failure. The waits do not
@@ -1085,7 +1087,9 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
      */
 
     /**
-     * Removes all entries, keeping the current capacity. Finishes an in-flight migration first.
+     * Removes all entries, keeping the current capacity. Drops an in-flight migration without finishing it: an
+     * array request is abandoned, and the copying is forgotten - the worker writes only the new array, which is
+     * dropped. The table stays usable, and its later resizes are as before.
      */
     @Override
     public void clear() {
