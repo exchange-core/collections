@@ -3,12 +3,66 @@ package exchange.core2.collections.price;
 import org.junit.Test;
 
 import java.math.BigInteger;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.NavigableMap;
 import java.util.NoSuchElementException;
 import java.util.Random;
+import java.util.TreeMap;
 
 import static org.junit.Assert.*;
 
 public class LongPriceLadderTest {
+    @Test
+    public void visitsNonEmptyLevelsInPriceOrder() {
+        for (LongPriceLadder ladder : new LongPriceLadder[]{
+                new LongPriceLadder(-500, 1001), LongPriceLadder.withCosts(-500, 1001)}) {
+            final Random random = new Random(99);
+            final TreeMap<Long, Long> levels = new TreeMap<>();
+            assertLevels(ladder, levels, 10);
+            for (int i = 0; i < 500; i++) {
+                final long tick = (random.nextInt(41) - 20) * 25L;
+                final long volume = random.nextInt(5);
+                ladder.setVolume(tick, volume);
+                if (volume == 0) {
+                    levels.remove(tick);
+                } else {
+                    levels.put(tick, volume);
+                }
+                assertLevels(ladder, levels, random.nextInt(45) - 2);
+            }
+            assertLevels(ladder, levels, -1);
+            assertLevels(ladder, levels, 0);
+            assertLevels(ladder, levels, Integer.MAX_VALUE);
+        }
+    }
+
+    @Test
+    public void visitsLevelsWithMaximumTotalVolume() {
+        final LongPriceLadder ladder = new LongPriceLadder(0, 3);
+        final TreeMap<Long, Long> levels = new TreeMap<>();
+        levels.put(0L, Long.MAX_VALUE - 1);
+        levels.put(2L, 1L);
+        levels.forEach(ladder::setVolume);
+        assertLevels(ladder, levels, 3);
+    }
+
+    private static void assertLevels(LongPriceLadder ladder, NavigableMap<Long, Long> levels, int limit) {
+        final int count = Math.min(levels.size(), Math.max(0, limit));
+        final Iterator<Map.Entry<Long, Long>> low = levels.entrySet().iterator();
+        assertEquals(count, ladder.forEach((tick, volume) -> assertLevel(low.next(), tick, volume), limit));
+        assertEquals(levels.size() > count, low.hasNext());
+
+        final Iterator<Map.Entry<Long, Long>> high = levels.descendingMap().entrySet().iterator();
+        assertEquals(count, ladder.forEachDesc((tick, volume) -> assertLevel(high.next(), tick, volume), limit));
+        assertEquals(levels.size() > count, high.hasNext());
+    }
+
+    private static void assertLevel(Map.Entry<Long, Long> expected, long tick, long volume) {
+        assertEquals(expected.getKey().longValue(), tick);
+        assertEquals(expected.getValue().longValue(), volume);
+    }
+
     @Test
     public void bothSidesMatchAnInclusiveScanAcrossEmptyLevels() {
         final long first = -25;
