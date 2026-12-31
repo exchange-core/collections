@@ -37,6 +37,7 @@ O(1). `priceFromHigh`, `costFromHigh`, `highestNonEmptyTick` and `volumeAtOrAbov
 the same cache lines; the plain constructor skips it. The levels, their total and that weighted sum must fit a
 non-negative `long`: an update that would break one throws and changes nothing. At most 2^30 ticks, 2^29 with
 costs. Single-threaded.
+`clear()` removes all levels in O(ticks), retaining the tick range and arrays, for example before loading a new snapshot.
 
 `LongPriceLadderJmh` compares updates, `priceFromLow` and `costFromLow` with an array of levels walked from the best
 tick: 1,024 levels with volume in a range of 1,024 or 1,048,576 ticks, quantities up to a quarter of the volume (the

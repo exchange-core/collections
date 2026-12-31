@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -47,6 +48,8 @@ public class LongLongLL2HashtableMigrationInterleavingTest {
 
     /** how long a paused migrator waits for the application before it carries on anyway */
     private static final long MIGRATOR_PAUSE_MS = 100;
+
+    private static final Duration STALL_TIMEOUT = Duration.ofMillis(100);
 
     /**
      * Keys whose home is migrated go straight into the new array. Inserted homed one slot below the frontier, they
@@ -374,6 +377,149 @@ public class LongLongLL2HashtableMigrationInterleavingTest {
     }
 
     /**
+     * While a stalled migrator holds up the switch, all entries go into the new array and no resize can start. The put
+     * that finds it at 90% load waits for the migrator: the puts used to go on until the array had no gap left, then
+     * failed with "no gap found". Here the wait ends with the hang timeout first, then the migrator goes on.
+     */
+    @Test(timeout = 60_000)
+    public void put_waits_for_a_stalled_migrator_before_the_new_array_is_full() throws Exception {
+
+        final Harness h = new Harness(1000, Duration.ofMillis(200));
+        final Map<Long, Long> ref = new HashMap<>();
+        final long firstSegmentKey = startMigrationHeldBack(h, ref);
+        final HashtableAsync2Resizer r = h.resizer();
+        final int newCapacity = r.getNewMask() + 1;
+        final CountDownLatch resume = new CountDownLatch(1);
+        final Thread migrator = h.startMigrator(() -> { // stuck in its first batch
+            resume.await();
+            return KEEP;
+        });
+        assertEquals(0L, h.table.get(firstSegmentKey)); // takes the batch over
+
+        final Random rand = new Random(23L);
+        IllegalStateException stuck = null;
+        long key = 0;
+        while (stuck == null) {
+            key = rand.nextLong() | 1L;
+            try {
+                h.table.put(key, key);
+                ref.put(key, key);
+            } catch (IllegalStateException e) {
+                stuck = e;
+            }
+        }
+        assertTrue(stuck.getMessage(), stuck.getMessage().startsWith("stuck waiting for the worker"));
+        assertTrue("copied by the table", r.isAllMigrated());
+        assertEquals("filled up to the block threshold", (int) (newCapacity * 0.9f), h.table.size());
+
+        resume.countDown(); // the migrator goes on
+        for (int i = 0; i < newCapacity / 4; i++) {
+            h.table.put(key, key);
+            ref.put(key, key);
+            key = rand.nextLong() | 1L;
+        }
+        h.close(migrator);
+        assertEquals(newCapacity * 2, h.table.capacity());
+        assertEquals(0, h.verify(ref, "new array at the block threshold"));
+    }
+
+    /**
+     * In small arrays 90% load leaves less than two slots free: a put waits for a stalled migrator before that.
+     */
+    @Test(timeout = 60_000)
+    public void put_waits_for_a_stalled_migrator_with_two_slots_of_a_small_new_array_free() throws Exception {
+        for (int oldCapacity : new int[]{2, 4}) {
+            final Harness h = new Harness(oldCapacity / 2 - 1, STALL_TIMEOUT);
+            final Map<Long, Long> ref = new HashMap<>();
+            final Resumed resumed = putWaitsForStalledMigrator(h, ref, oldCapacity, oldCapacity * 2 - 2);
+
+            final Random rand = new Random(31L);
+            long key = resumed.refusedKey();
+            for (int i = 0; i < 100; i++) { // the key refused before, then others: the table grows again
+                h.table.put(key, key);
+                ref.put(key, key);
+                key = rand.nextLong() | 1L;
+            }
+            h.close(resumed.migrator());
+            assertTrue("grown", h.table.capacity() >= 128);
+            assertEquals(0, h.verify(ref, "from " + oldCapacity + " slots"));
+        }
+    }
+
+    /**
+     * A new array at the maximum capacity takes no more keys than maxLoad allows, also while the migrator is stalled.
+     */
+    @Test(timeout = 60_000)
+    public void put_waits_for_a_stalled_migrator_at_max_load_of_the_maximum_capacity() throws Exception {
+        for (double maxLoad : new double[]{0.75, 0.95}) {
+            final Harness h = new Harness(19, STALL_TIMEOUT, 64, maxLoad);
+            final int limit = maxLoad == 0.75 ? 48 : 60;
+            final Map<Long, Long> ref = new HashMap<>();
+            final Resumed resumed = putWaitsForStalledMigrator(h, ref, 32, Math.min(limit, 57)); // 57: 90% load
+
+            final Random rand = new Random(29L);
+            while (h.table.size() < limit) {
+                final long key = rand.nextLong() | 1L;
+                h.table.put(key, key);
+                ref.put(key, key);
+            }
+            final IllegalStateException full = assertThrows(IllegalStateException.class, () -> h.table.put(2L, 2L));
+            assertTrue(full.getMessage(), full.getMessage().startsWith("table is full"));
+            assertEquals(limit, h.table.size());
+            h.close(resumed.migrator());
+            assertEquals(64, h.table.capacity());
+            assertEquals(0, h.verify(ref, "maxLoad " + maxLoad));
+        }
+    }
+
+    /**
+     * Stalls the migrator in its first batch and puts keys until one waits for it, up to the hang timeout: that put
+     * leaves the table as it was. Then the migrator goes on, and the migration ends.
+     */
+    private static Resumed putWaitsForStalledMigrator(Harness h, Map<Long, Long> ref, int oldCapacity, int waitsAt)
+            throws Exception {
+
+        assertEquals(oldCapacity, h.table.capacity());
+        final Random rand = new Random(23L);
+        while (!h.allocationRequested()) {
+            final long key = rand.nextLong() | 1L;
+            h.table.put(key, key);
+            ref.put(key, key);
+        }
+        h.allocate();
+        h.startMigration();
+        final CountDownLatch resume = new CountDownLatch(1);
+        final Thread migrator = h.startMigrator(() -> {
+            resume.await();
+            return KEEP;
+        });
+
+        IllegalStateException stuck = null;
+        long key = 0;
+        while (stuck == null) {
+            key = rand.nextLong() | 1L;
+            try {
+                h.table.put(key, key);
+                ref.put(key, key);
+            } catch (IllegalStateException e) {
+                stuck = e;
+            }
+        }
+        assertTrue(stuck.getMessage(), stuck.getMessage().startsWith("stuck waiting for the worker"));
+        assertEquals("keys in " + oldCapacity * 2 + " slots", waitsAt, h.table.size());
+        assertEquals(0L, h.table.get(key));
+
+        resume.countDown(); // the migrator goes on
+        h.table.finishMigration();
+        assertEquals(waitsAt, h.table.size());
+        return new Resumed(migrator, key);
+    }
+
+    /** the migrator, going on, and the key of the put that failed */
+    private record Resumed(Thread migrator, long refusedKey) {
+    }
+
+    /**
      * After a take-over the migrator may still write the entries of its batch - with the values they had. A new value
      * for one of them waits until it has: otherwise the migrator would bring the old value back. Here the table has
      * copied everything already, and stays with both arrays until then.
@@ -651,8 +797,12 @@ public class LongLongLL2HashtableMigrationInterleavingTest {
         }
 
         Harness(int expectedSize, Duration hangTimeout) {
+            this(expectedSize, hangTimeout, HashingUtils.MAX_CAPACITY, HashingUtils.DEFAULT_MAX_LOAD);
+        }
+
+        Harness(int expectedSize, Duration hangTimeout, int maxCapacity, double maxLoad) {
             table = LongLongLL2Hashtable.builder().migrationService(service).expectedSize(expectedSize)
-                    .syncResizeBelow(0).hangTimeout(hangTimeout).build();
+                    .syncResizeBelow(0).hangTimeout(hangTimeout).maxCapacity(maxCapacity).maxLoad(maxLoad).build();
         }
 
         boolean allocationRequested() throws IllegalAccessException {
@@ -662,6 +812,14 @@ public class LongLongLL2HashtableMigrationInterleavingTest {
         /** the worker's allocation of the requested array - without copying anything */
         void allocate() {
             assertTrue("allocated", service.serveAllocations());
+        }
+
+        /** the start of the migration alone: the operation that does it copies all of a small array itself */
+        void startMigration() throws ReflectiveOperationException {
+            final Method start = LongLongLL2Hashtable.class.getDeclaredMethod("startCopyingIfReady");
+            start.setAccessible(true);
+            start.invoke(table);
+            assertFalse(resizer().isAllMigrated());
         }
 
         HashtableAsync2Resizer resizer() throws IllegalAccessException {

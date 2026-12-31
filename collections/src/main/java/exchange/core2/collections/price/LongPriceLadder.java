@@ -2,6 +2,7 @@ package exchange.core2.collections.price;
 
 import exchange.core2.collections.hashtable.LongLongConsumer;
 
+import java.util.Arrays;
 import java.util.NoSuchElementException;
 
 /**
@@ -68,6 +69,14 @@ public final class LongPriceLadder {
 
     public long totalVolume() {
         return total;
+    }
+
+    /** Removes all volume, retaining the configured tick range and the allocated arrays. O(tickCount). */
+    public void clear() {
+        Arrays.fill(volumes, 0);
+        Arrays.fill(tree, 0);
+        total = 0;
+        totalWeighted = 0;
     }
 
     /** Replaces the level. Zero removes all liquidity at that tick. */
