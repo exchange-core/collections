@@ -125,16 +125,17 @@ public class LongLongLL2HashtableTest extends LongLongHashtableAbstractTest {
     }
 
     private static void checkMigrationFinishesUnder(ObjLongConsumer<LongLongLL2Hashtable> operation) throws Exception {
-        try (LongLongLL2Hashtable table = LongLongLL2Hashtable.builder().migrationService(SERVICE).expectedSize(1000)
-                .syncResizeBelow(0).build()) {
+        try (MigrationService service = new MigrationService();
+             LongLongLL2Hashtable table = LongLongLL2Hashtable.builder().migrationService(service)
+                     .expectedSize(1000).syncResizeBelow(0).build()) {
             final int slots = table.capacity();
             final long farKey = keyWithSlot(1L << 40, slots * 7 / 8, slots - 1);
             for (long key = 1; !table.migrationInProgress(); key++) {
                 table.put(key, key);
             }
-            Thread.sleep(20); // the new array is allocated: the next operation starts the copying
             int operations = 0;
-            while (table.migrationInProgress() && operations < 1_000_000) {
+            while (table.migrationInProgress() && operations < 64) {
+                service.serveOnce(); // Copy only what the table has authorized so far.
                 operation.accept(table, farKey);
                 operations++;
             }
