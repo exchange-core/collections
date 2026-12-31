@@ -70,10 +70,13 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
             case ORDER_TYPE_IOC:
                 newOrderMatchIoc(buffer, offset);
                 return;
+            case ORDER_TYPE_FOK:
+                newOrderMatchFok(buffer, offset);
+                return;
             case ORDER_TYPE_FOK_BUDGET:
                 newOrderMatchFokBudget(buffer, offset);
                 return;
-            // TODO IOC_BUDGET and FOK support
+            // TODO IOC_BUDGET support
         }
 
         log.warn("Unsupported order type: {}", orderType);
@@ -143,6 +146,35 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
             // was not matched completely - send reject for not-completed IoC order
             eventsHelper.attachRejectEvent(price, price, rejectedSize);
         }
+    }
+
+    private void newOrderMatchFok(final DirectBuffer buffer, final int offset) {
+
+        final long price = buffer.getLong(offset + PLACE_OFFSET_PRICE);
+        final long size = buffer.getLong(offset + PLACE_OFFSET_SIZE);
+        final OrderAction action = OrderAction.of(buffer.getByte(offset + PLACE_OFFSET_ACTION));
+
+        final SortedMap<Long, OrdersBucketNaive> subtree = subtreeForMatching(action, price);
+
+        if (canFillCompletely(size, subtree)) {
+            tryMatchInstantly(size, price, subtree, 0);
+        } else {
+            eventsHelper.attachRejectEvent(price, price, size);
+        }
+    }
+
+    private static boolean canFillCompletely(
+            long size,
+            final SortedMap<Long, OrdersBucketNaive> matchingBuckets) {
+
+        for (final OrdersBucketNaive bucket : matchingBuckets.values()) {
+            // subtracting can not overflow, unlike a sum of the volumes
+            size -= Math.min(size, bucket.getTotalVolume());
+            if (size == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void newOrderMatchFokBudget(final DirectBuffer buffer, final int offset) {
