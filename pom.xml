@@ -187,7 +187,7 @@
         <logback.version>1.6.3</logback.version>
         <junit.version>4.13.2</junit.version>
         <junit-quickcheck.version>1.0</junit-quickcheck.version>
-        <guava-testlib.version>31.1-jre</guava-testlib.version>
+        <guava-testlib.version>33.8.0-jre</guava-testlib.version>
 
 
         <central.publishing.plugin.version>0.11.0</central.publishing.plugin.version>
