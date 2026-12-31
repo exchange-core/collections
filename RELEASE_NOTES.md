@@ -1,35 +1,70 @@
 # Release notes
 
-## Unreleased
+## 0.10.0 (2026-12-31)
+
+Fixes in `LongLongLL2Hashtable` and in the order book, most of them by outside contributors. Published:
+`collections`, `collections-orderbook` and `collections-affinity`. `collections-ledger` has no changes and stays at
+0.9.0, it works with `collections` 0.10.0.
 
 ### Breaking changes
 
-- **`collections-orderbook` no longer depends on Eclipse Collections.** Its order index now uses the
-  core `LongObjectHashtable`. If your code relied on Eclipse Collections arriving transitively through
+- **Rebuild your order-book encoders** (`collections-orderbook`). `PLACE_OFFSET_SIZE` was computed from
+  `PLACE_OFFSET_PRICE`, so the size and the reserved bid price shared offset 24 of a place-order command.
+  `PLACE_OFFSET_SIZE` now follows `PLACE_OFFSET_RESERVED_BID_PRICE`: size is at 32, action at 40, type at 41, and the
+  command is 42 bytes long. The `PLACE_OFFSET_*` constants are copied into the calling code at compile time, so a
+  compiled encoder must be rebuilt against this release and any hand-written encoder updated.
+- **`collections-orderbook` no longer depends on Eclipse Collections.** Its order index now uses
+  `LongObjectHashtable`. If your code relied on Eclipse Collections arriving transitively through
   `collections-orderbook`, add that dependency yourself.
-
-- **Rebuild your order-book encoders.** `PLACE_OFFSET_SIZE` was computed from `PLACE_OFFSET_PRICE`, so the
-  size and the reserved bid price shared offset 24 of a place-order command. `PLACE_OFFSET_SIZE` now follows
-  `PLACE_OFFSET_RESERVED_BID_PRICE`: size is at 32, action at 40, type at 41, and the command is 42 bytes
-  long. The `PLACE_OFFSET_*` constants are copied into the calling code at compile time, so a compiled
-  encoder must be rebuilt against this release and any hand-written encoder updated.
 
 ### Added
 
-- **`LongPriceLadder.clear()`** resets all volume and cost aggregates without reallocating the ladder, for rebuilding
-  from a market-data snapshot.
+- **`LongPriceLadder.forEach` and `forEachDesc`** (`collections`) visit the non-empty levels from the lowest or the
+  highest price, up to a limit: the best five asks or bids, for example. O(log ticks) per level, no allocation.
+- **`LongPriceLadder.clear()`** (`collections`) removes all volume and keeps the arrays, for rebuilding from a
+  market-data snapshot.
+- **`CpuAffinity.coreOf(cpu)`** (`collections-affinity`): the logical CPUs that share a physical core, without pinning
+  a thread or reserving a CPU.
+- `toString()` of `LongPriceLadder`, `LongRollingWindow`, `LongTimeSeries`, `LongSequenceBuffer`,
+  `LongIndexedFifoQueues` and `LongIndexedEventQueue` (`collections`).
+- The Javadoc of `IOrderBook` (`collections-orderbook`) describes the layouts of the commands, the response and its
+  events.
 
 ### Fixed
 
-- **`OrderBookNaiveImpl.validateInternalState()` checks the whole resting book.** It now verifies the
-  correspondence between the ID index and price levels, order prices and sides, filled sizes, non-empty
-  levels and an uncrossed spread, in addition to level volumes. Failures name the affected order or level.
-  Tests cover corrupted state on both sides and fixed-seed random command sequences.
-- **Matcher events no longer overwrite the order-book result code.** `OrderBookNaiveImpl` started writing
-  events at offset 0 of the response buffer, over the result code and the end offset. Events now start at
-  `RESPONSE_FIRST_MSG_OFFSET` (6), so the code of a command that produced events can be read, and a response
-  without events has an end offset of 6.
-- `LongPriceLadder` cost queries no longer throw when a negative intermediate product underflows but the final cost fits a long.
+`collections`:
+
+- **`LongLongLL2Hashtable.put` could fail with `no gap found`** while the worker was stalled in the middle of a
+  migration: the new array filled up, and no resize could start. The put now waits for the worker before that, at most
+  the hang timeout. The new array at the maximum capacity takes no more keys than `maxLoad` allows.
+- **`LongLongLL2Hashtable` did not grow if every `put` was followed by `finishMigration()`, `forEach` or a stream**: the
+  array filled up, and the next operation failed. `clear()` now drops a migration in flight instead of finishing it, so
+  the table keeps the capacity it had before that migration.
+- `LongPriceLadder` cost queries no longer throw when an intermediate product overflows but the cost itself fits a
+  `long`.
+
+`collections-orderbook`:
+
+- **An order that matched several price levels** failed with `ConcurrentModificationException`.
+- **A GTC order with the ID of an existing order** was rejected and then placed anyway.
+- **A `FOK_BUDGET` order could exceed its budget** when the cost did not fit a `long`.
+- **Matcher events overwrote the result code of the response.** `OrderBookNaiveImpl` started writing events at offset 0
+  of the response buffer. They now start at `RESPONSE_FIRST_MSG_OFFSET` (6), and a response without events has an end
+  offset of 6.
+- **`stateHash()` differed between JVM runs** for the same book. The values are not the same as in 0.9.0.
+- `L2MarketData`: `hashCode()` agrees with `equals()`, and `copy()` keeps `timestamp` and `referenceSeq`.
+- `OrderBookNaiveImpl.validateInternalState()` checks the whole book: the ID index against the price levels, prices and
+  sides, filled sizes, empty levels and a crossed spread. Failures name the order or the level.
+
+`collections-affinity`:
+
+- `-Daffinity.offHeap` refuses negative sizes and sizes that do not fit a `long`.
+
+### Contributors
+
+Thank you: 4onv, aayushgarg903, AKT1017, Aschenbath, Beehtrix, Cr-coder0527, DarkCreative, devkappiushon, drdixit,
+kunal-shetty, MaorDalal, Meherab-hsn, Omaral-Mukhtar, Pablo-Loyola-Tantaruna, PHJ2000, Pybsama, sarthakshetty94,
+SatyaA27, Tanishsahu13 and tanmaya-swain.
 
 ## 0.9.0 (2026-12-07)
 
