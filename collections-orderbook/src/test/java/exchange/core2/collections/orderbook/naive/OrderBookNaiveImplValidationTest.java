@@ -1,11 +1,11 @@
 package exchange.core2.collections.orderbook.naive;
 
+import exchange.core2.collections.hashtable.LongObjectHashtable;
 import exchange.core2.collections.orderbook.ISymbolSpecification;
 import exchange.core2.collections.orderbook.L2MarketData;
 import exchange.core2.collections.orderbook.OrderAction;
 import exchange.core2.collections.orderbook.OrderBookEventsHelper;
 import org.agrona.ExpandableArrayBuffer;
-import org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -230,8 +230,8 @@ public class OrderBookNaiveImplValidationTest {
     }
 
     @SuppressWarnings("unchecked")
-    private LongObjectHashMap<NaivePendingOrder> index() throws ReflectiveOperationException {
-        return (LongObjectHashMap<NaivePendingOrder>) field("idMap");
+    private LongObjectHashtable<NaivePendingOrder> index() throws ReflectiveOperationException {
+        return (LongObjectHashtable<NaivePendingOrder>) field("idMap");
     }
 
     @SuppressWarnings("unchecked")
