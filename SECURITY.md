@@ -5,10 +5,10 @@
 Fixes go into the latest release of each module and come out as a new release; older versions do not get
 backports.
 
-| Module                                                        | Supported |
-|---------------------------------------------------------------|-----------|
-| `collections`, `collections-orderbook`, `collections-ledger` | 0.9.x     |
-| `collections-affinity`                                        | 0.7.x     |
+| Module                                                         | Supported |
+|----------------------------------------------------------------|-----------|
+| `collections`, `collections-orderbook`, `collections-affinity` | 0.10.x    |
+| `collections-ledger`                                           | 0.9.x     |
 
 `collections-core` (0.6.0 - 0.8.1) is the old name of `collections`: move to `collections` 0.9.0 or later.
 

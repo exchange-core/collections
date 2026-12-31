@@ -1102,7 +1102,8 @@ public final class LongLongLL2Hashtable implements ILongLongHashtable, AutoClose
     }
 
     /*
-     * Iteration and clear work on one array: an in-flight migration is finished first (blockOnResizing, as in close).
+     * Iteration and clear work on one array: iteration finishes an in-flight migration first (blockOnResizing, as in
+     * close), clear drops it.
      */
 
     /**
