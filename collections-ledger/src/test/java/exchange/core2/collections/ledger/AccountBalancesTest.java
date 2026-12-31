@@ -143,4 +143,12 @@ public class AccountBalancesTest {
             assertEquals(flat.reserved(ref), account.reserved(key));
         }
     }
+
+    @Test
+    public void toStringShowsCurrenciesAndCapacity() {
+        final var account = new AccountBalances(3);
+        assertEquals("AccountBalances{currencies=0, capacity=3, fixed=false}", account.toString());
+        account.openCurrency(1);
+        assertEquals("AccountBalances{currencies=1, capacity=3, fixed=false}", account.toString());
+    }
 }
