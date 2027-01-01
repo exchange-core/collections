@@ -1,5 +1,14 @@
 # Release notes
 
+## Unreleased
+
+### Added
+
+- **FOK orders with a price cap in `OrderBookNaiveImpl`** (`collections-orderbook`). An `ORDER_TYPE_FOK` order either
+  fills completely within its price, or is rejected with its full size and leaves the book unchanged. Before, every
+  such order was rejected as unsupported.
+- `toString()` of `LongSnapshotRecordTable` (`collections`) and `AccountBalances` (`collections-ledger`).
+
 ## 0.10.0 (2026-12-31)
 
 Fixes in `LongLongLL2Hashtable` and in the order book, most of them by outside contributors. Published:
