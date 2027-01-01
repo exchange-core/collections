@@ -59,6 +59,12 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
     @Override
     public void newOrder(final DirectBuffer buffer, final int offset) {
 
+        final long size = buffer.getLong(offset + PLACE_OFFSET_SIZE);
+        if (size <= 0) {
+            initResponse(IOrderBook.MATCHING_PLACE_FAILED_WRONG_SIZE);
+            return;
+        }
+
         final byte orderType = buffer.getByte(offset + PLACE_OFFSET_TYPE);
 
         initResponse(IOrderBook.MATCHING_SUCCESS);
@@ -81,7 +87,6 @@ public final class OrderBookNaiveImpl<S extends ISymbolSpecification> implements
 
         log.warn("Unsupported order type: {}", orderType);
         final long price = buffer.getLong(offset + PLACE_OFFSET_PRICE);
-        final long size = buffer.getLong(offset + PLACE_OFFSET_SIZE);
         eventsHelper.attachRejectEvent(price, price, size);
     }
 
