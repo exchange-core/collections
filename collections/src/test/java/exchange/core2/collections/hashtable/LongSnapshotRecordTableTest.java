@@ -328,4 +328,12 @@ public class LongSnapshotRecordTableTest {
         final double perWrite = (double) (threads.getThreadAllocatedBytes(thread) - before) / writes;
         assertTrue("bytes per write " + perWrite, perWrite < 8);
     }
+
+    @Test
+    public void toStringShowsSizeAndFields() {
+        final var t = LongSnapshotRecordTable.builder().fields(2).build();
+        assertEquals("LongSnapshotRecordTable{size=0, fields=2, shards=1}", t.toString());
+        t.set(7, 0, 10);
+        assertEquals("LongSnapshotRecordTable{size=1, fields=2, shards=1}", t.toString());
+    }
 }

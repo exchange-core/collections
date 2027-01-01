@@ -108,6 +108,12 @@ public final class AccountBalances {
         return end / STRIDE;
     }
 
+    @Override
+    public String toString() {
+        return "AccountBalances{currencies=" + currencyCount()
+                + ", capacity=" + balances.length / STRIDE + ", fixed=" + fixedCapacity + '}';
+    }
+
     /** Returns the available amount, or zero for an absent currency. */
     public long available(long currency) {
         final int offset = find(currency);
