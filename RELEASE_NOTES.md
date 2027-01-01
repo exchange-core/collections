@@ -7,6 +7,10 @@
 - **FOK orders with a price cap in `OrderBookNaiveImpl`** (`collections-orderbook`). An `ORDER_TYPE_FOK` order either
   fills completely within its price, or is rejected with its full size and leaves the book unchanged. Before, every
   such order was rejected as unsupported.
+- **`ThreadPlacement`** (`collections-affinity`): a check at startup that the threads run where they should. Each worker
+  captures its actual placement after pinning, then `validate` compares the group: the requested CPUs, no CPU used
+  twice and, if selected, different physical cores and one last-level cache. Linux only, elsewhere the placement is
+  reported as unknown. See [the docs](docs/affinity.md#verify-the-layout-at-startup).
 - `toString()` of `LongSnapshotRecordTable` (`collections`) and `AccountBalances` (`collections-ledger`).
 
 ## 0.10.0 (2026-12-31)
