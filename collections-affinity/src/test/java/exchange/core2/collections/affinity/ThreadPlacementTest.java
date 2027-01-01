@@ -22,6 +22,7 @@ public class ThreadPlacementTest {
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();
 
+    private static final Set<Check> ALL_CHECKS = Set.of(Check.DISTINCT_PHYSICAL_CORES, Check.COMMON_LAST_LEVEL_CACHE);
     private static final BitSet CACHE_A = bits(0, 1, 2, 3);
     private static final BitSet CACHE_B = bits(4, 5, 6, 7);
 
@@ -30,7 +31,7 @@ public class ThreadPlacementTest {
     }
 
     private Result check(Snapshot... snapshots) {
-        return validate(List.of(snapshots), true, true, Set.of());
+        return validate(List.of(snapshots), ALL_CHECKS, Set.of());
     }
 
     @Test
@@ -52,11 +53,11 @@ public class ThreadPlacementTest {
         final Snapshot b = snapshot("consumer", 1, 1, bits(0, 1), CACHE_A);
         assertEquals(Status.MISMATCH, check(a, b).status());
         final Set<SmtPair> allowed = Set.of(new SmtPair("consumer", "producer"));
-        assertEquals(Status.CONFIRMED, validate(List.of(a, b), true, true, allowed).status());
+        assertEquals(Status.CONFIRMED, validate(List.of(a, b), ALL_CHECKS, allowed).status());
         assertEquals(Status.MISMATCH, validate(List.of(a, snapshot("consumer", 0, 0, bits(0, 1), CACHE_A)),
-                true, true, allowed).status());
+                ALL_CHECKS, allowed).status());
         assertThrows(IllegalArgumentException.class,
-                () -> validate(List.of(a, b), true, true, Set.of(new SmtPair("producer", "typo"))));
+                () -> validate(List.of(a, b), ALL_CHECKS, Set.of(new SmtPair("producer", "typo"))));
     }
 
     @Test
@@ -72,12 +73,82 @@ public class ThreadPlacementTest {
     public void unknownTopologyDoesNotConfirmAndMismatchWins() {
         final Snapshot a = snapshot("producer", 0, 0, bits(0, 1), CACHE_A);
         final Snapshot b = snapshot("consumer", 1, 1, new BitSet(), new BitSet());
-        assertEquals(Status.UNAVAILABLE, check(a, b).status());
+        assertEquals(Status.MISMATCH, check(a, b).status());
         assertEquals(Status.MISMATCH, check(a, snapshot("consumer", 2, 1, new BitSet(), new BitSet())).status());
         assertEquals(Status.UNAVAILABLE, check(new Snapshot("worker", 0, new BitSet(),
                 new BitSet(), new BitSet(), -1)).status());
         assertEquals(Status.UNAVAILABLE, check().status());
-        assertEquals(Status.CONFIRMED, validate(List.of(a, b), false, false, Set.of()).status());
+        assertEquals(Status.CONFIRMED, validate(List.of(a, b), Set.of(), Set.of()).status());
+    }
+
+    @Test
+    public void noChecksStillRejectDuplicateLogicalCpu() {
+        final Snapshot a = snapshot("producer", 0, 0, bits(0, 1), CACHE_A);
+        final Snapshot b = snapshot("consumer", 0, 0, new BitSet(), new BitSet());
+        final Result r = validate(List.of(a, b), Set.of(), Set.of());
+        assertEquals(Status.MISMATCH, r.status());
+        assertEquals("same logical CPU", r.findings().getFirst().reason());
+        assertEquals(Status.MISMATCH, validate(List.of(b, a), Set.of(),
+                Set.of(new SmtPair("producer", "consumer"))).status());
+    }
+
+    @Test
+    public void oneKnownCoreProvesSharedOrDifferentInEitherOrder() {
+        final Snapshot a = snapshot("producer", 0, 0, bits(0, 1), CACHE_A);
+        final Snapshot shared = snapshot("consumer", 1, 1, new BitSet(), new BitSet());
+        final Snapshot different = snapshot("consumer", 2, 2, new BitSet(), new BitSet());
+        for (List<Snapshot> workers : List.of(List.of(a, shared), List.of(shared, a))) {
+            final Result r = validate(workers, Set.of(Check.DISTINCT_PHYSICAL_CORES), Set.of());
+            assertEquals(Status.MISMATCH, r.status());
+            assertEquals("shared physical core", r.findings().getFirst().reason());
+            assertEquals(Status.CONFIRMED, validate(workers, Set.of(Check.DISTINCT_PHYSICAL_CORES),
+                    Set.of(new SmtPair("producer", "consumer"))).status());
+        }
+        for (List<Snapshot> workers : List.of(List.of(a, different), List.of(different, a))) {
+            assertEquals(Status.CONFIRMED, validate(workers, Set.of(Check.DISTINCT_PHYSICAL_CORES), Set.of()).status());
+        }
+    }
+
+    @Test
+    public void oneKnownCacheProvesSameOrDifferentInEitherOrder() {
+        final Snapshot a = snapshot("producer", 0, 0, bits(0, 1), CACHE_A);
+        final Snapshot shared = snapshot("consumer", 2, 2, new BitSet(), new BitSet());
+        final Snapshot different = snapshot("consumer", 4, 4, new BitSet(), new BitSet());
+        for (List<Snapshot> workers : List.of(List.of(a, shared), List.of(shared, a))) {
+            assertEquals(Status.CONFIRMED, validate(workers, Set.of(Check.COMMON_LAST_LEVEL_CACHE), Set.of()).status());
+        }
+        for (List<Snapshot> workers : List.of(List.of(a, different), List.of(different, a))) {
+            final Result r = validate(workers, Set.of(Check.COMMON_LAST_LEVEL_CACHE), Set.of());
+            assertEquals(Status.MISMATCH, r.status());
+            assertEquals("different last-level caches", r.findings().getFirst().reason());
+        }
+    }
+
+    @Test
+    public void bothUnknownTopologyUnavailableForSelectedChecks() {
+        final Snapshot a = snapshot("producer", 0, 0, new BitSet(), new BitSet());
+        final Snapshot b = snapshot("consumer", 2, 2, new BitSet(), new BitSet());
+        final Result core = validate(List.of(a, b), Set.of(Check.DISTINCT_PHYSICAL_CORES), Set.of());
+        assertEquals(Status.UNAVAILABLE, core.status());
+        assertEquals("physical core topology unknown", core.findings().getFirst().reason());
+        final Result cache = validate(List.of(a, b), Set.of(Check.COMMON_LAST_LEVEL_CACHE), Set.of());
+        assertEquals(Status.UNAVAILABLE, cache.status());
+        assertEquals("last-level cache topology unknown", cache.findings().getFirst().reason());
+        assertEquals(Status.CONFIRMED, validate(List.of(a, b), Set.of(), Set.of()).status());
+        final Snapshot wrong = snapshot("consumer", 1, 2, new BitSet(), new BitSet());
+        assertEquals(Status.MISMATCH, check(a, wrong).status());
+    }
+
+    @Test
+    public void inconsistentKnownTopologiesDoNotConfirm() {
+        final Snapshot a = snapshot("producer", 0, 0, bits(0, 1), CACHE_A);
+        final Snapshot b = snapshot("consumer", 2, 2, bits(1, 2), bits(0, 1, 2));
+        for (List<Snapshot> workers : List.of(List.of(a, b), List.of(b, a))) {
+            final Result core = validate(workers, Set.of(Check.DISTINCT_PHYSICAL_CORES), Set.of());
+            assertEquals(Status.MISMATCH, core.status());
+            final Result cache = validate(workers, Set.of(Check.COMMON_LAST_LEVEL_CACHE), Set.of());
+            assertEquals(Status.MISMATCH, cache.status());
+        }
     }
 
     @Test

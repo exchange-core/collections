@@ -60,20 +60,27 @@ After all the workers have reported, the coordinator can check the actual placem
 ```java
 // startupSnapshots contains exactly one snapshot per worker, with distinct roles.
 ThreadPlacement.Result result = ThreadPlacement.validate(
-        List.copyOf(startupSnapshots), true, true, Set.of());
+        List.copyOf(startupSnapshots),
+        Set.of(ThreadPlacement.Check.DISTINCT_PHYSICAL_CORES,
+                ThreadPlacement.Check.COMMON_LAST_LEVEL_CACHE),
+        Set.of());
 System.out.println(result);
 if (result.status() != ThreadPlacement.Status.CONFIRMED) {
     throw new IllegalStateException("Startup placement could not be confirmed");
 }
 ```
 
-The two booleans select distinct physical cores and a common last-level cache (typically L3).
+The named checks select distinct physical cores and a common last-level cache (typically L3).
 An intended SMT pair can be specified using `Set.of(new ThreadPlacement.SmtPair("publisher", "worker-1"))`;
-the pair may share a physical core but not a logical CPU when the distinct-core check is enabled.
+the pair may share a physical core. Distinct logical CPUs are always required, even with no
+optional checks or an SMT exception.
 Each snapshot must show a single effective CPU. Pass `-1` for an unspecified intended CPU, or use
 `capture(int)` to identify the worker by its thread's name. The report identifies each role,
 requested CPU, effective CPU mask, physical core siblings, last-level cache and NUMA node where known.
-Missing evidence required by a selected check gives `UNAVAILABLE`; a known mismatch takes precedence.
+When checking a pair, one known physical-core or cache set can place the other worker’s CPU.
+Only when neither snapshot reports that topology is the check `UNAVAILABLE`; a known mismatch
+takes precedence. Two reported cache sets must agree, and overlapping reported core sets
+are treated as a shared core.
 The caller decides how to handle either result. Group checks compare pairs, so a single worker has
 no other worker with which to compare its topology.
 

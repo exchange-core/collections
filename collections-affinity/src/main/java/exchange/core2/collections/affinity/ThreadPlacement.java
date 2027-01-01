@@ -23,6 +23,14 @@ public final class ThreadPlacement {
 
     public enum Status { CONFIRMED, UNAVAILABLE, MISMATCH }
 
+    /** Optional pairwise topology checks; distinct logical CPUs are always required. */
+    public enum Check {
+        /** Require distinct physical cores except for explicit SMT pairs. */
+        DISTINCT_PHYSICAL_CORES,
+        /** Require all workers to share their last-level cache. */
+        COMMON_LAST_LEVEL_CACHE
+    }
+
     /**
      * Observed placement at one instant; requested CPU -1 means unspecified. An empty
      * set or NUMA node -1 means information is unavailable, not a synthetic topology.
@@ -206,13 +214,14 @@ public final class ThreadPlacement {
 
     /**
      * Check that each observed mask contains exactly one CPU, matches its requested CPU if
-     * specified, and satisfies the selected pairwise group constraints. Missing information
-     * needed for a check is unavailable. A known mismatch takes precedence. Roles must be
-     * unique within the group. The SMT exceptions only relax the distinct-core check.
+     * specified, uses a distinct logical CPU, and satisfies the selected pairwise group constraints.
+     * A pair's selected topology check is unavailable only when neither snapshot reports the
+     * required topology. A known mismatch takes precedence. Roles must be unique within the
+     * group. The SMT exceptions only relax the distinct-core check.
      */
-    public static Result validate(List<Snapshot> workers, boolean distinctPhysicalCores,
-                                  boolean commonLastLevelCache, Set<SmtPair> allowedSmtPairs) {
+    public static Result validate(List<Snapshot> workers, Set<Check> checks, Set<SmtPair> allowedSmtPairs) {
         final List<Snapshot> snapshots = List.copyOf(workers);
+        final Set<Check> selected = Set.copyOf(checks);
         final Set<SmtPair> allowed = Set.copyOf(allowedSmtPairs);
         final List<Finding> findings = new ArrayList<>();
         final Set<String> roles = new HashSet<>();
@@ -239,21 +248,20 @@ public final class ThreadPlacement {
             for (int j = i + 1; j < snapshots.size(); j++) {
                 final Snapshot b = snapshots.get(j);
                 if (a.cpu() < 0 || b.cpu() < 0) continue; // already reported above
-                if (distinctPhysicalCores) {
-                    if (a.cpu() == b.cpu()) {
-                        add(findings, Status.MISMATCH, "same logical CPU", a, b);
-                    } else if (!allowed.contains(new SmtPair(a.role(), b.role()))) {
-                        if (a.physicalCore.isEmpty() || b.physicalCore.isEmpty()) {
-                            add(findings, Status.UNAVAILABLE, "physical core topology unknown", a, b);
-                        } else if (a.physicalCore.intersects(b.physicalCore)) {
-                            add(findings, Status.MISMATCH, "shared physical core", a, b);
-                        }
+                if (a.cpu() == b.cpu()) {
+                    add(findings, Status.MISMATCH, "same logical CPU", a, b);
+                } else if (selected.contains(Check.DISTINCT_PHYSICAL_CORES)
+                        && !allowed.contains(new SmtPair(a.role(), b.role()))) {
+                    if (a.physicalCore.isEmpty() && b.physicalCore.isEmpty()) {
+                        add(findings, Status.UNAVAILABLE, "physical core topology unknown", a, b);
+                    } else if (sharedPhysicalCore(a, b)) {
+                        add(findings, Status.MISMATCH, "shared physical core", a, b);
                     }
                 }
-                if (commonLastLevelCache) {
-                    if (a.lastLevelCache.isEmpty() || b.lastLevelCache.isEmpty()) {
+                if (selected.contains(Check.COMMON_LAST_LEVEL_CACHE)) {
+                    if (a.lastLevelCache.isEmpty() && b.lastLevelCache.isEmpty()) {
                         add(findings, Status.UNAVAILABLE, "last-level cache topology unknown", a, b);
-                    } else if (!a.lastLevelCache.equals(b.lastLevelCache)) {
+                    } else if (!sharedLastLevelCache(a, b)) {
                         add(findings, Status.MISMATCH, "different last-level caches", a, b);
                     }
                 }
@@ -262,6 +270,20 @@ public final class ThreadPlacement {
         final Status status = findings.stream().anyMatch(f -> f.status() == Status.MISMATCH) ? Status.MISMATCH
                 : findings.isEmpty() ? Status.CONFIRMED : Status.UNAVAILABLE;
         return new Result(status, snapshots, findings);
+    }
+
+    private static boolean sharedPhysicalCore(Snapshot a, Snapshot b) {
+        // Each reported set includes the worker's CPU. When both sets are known,
+        // preserve the conservative overlap check even for inconsistent snapshots.
+        return a.physicalCore.get(b.cpu()) || b.physicalCore.get(a.cpu())
+                || a.physicalCore.intersects(b.physicalCore);
+    }
+
+    private static boolean sharedLastLevelCache(Snapshot a, Snapshot b) {
+        // Either known set locates the other CPU; two known sets must agree.
+        if (a.lastLevelCache.isEmpty()) return b.lastLevelCache.get(a.cpu());
+        if (b.lastLevelCache.isEmpty()) return a.lastLevelCache.get(b.cpu());
+        return a.lastLevelCache.equals(b.lastLevelCache);
     }
 
     private static void add(List<Finding> findings, Status status, String reason, Snapshot... snapshots) {
