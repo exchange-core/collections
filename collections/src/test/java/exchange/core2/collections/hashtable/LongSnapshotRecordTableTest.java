@@ -3,6 +3,7 @@ package exchange.core2.collections.hashtable;
 import org.junit.Test;
 
 import java.lang.management.ManagementFactory;
+import java.lang.ref.Reference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -277,13 +278,16 @@ public class LongSnapshotRecordTableTest {
         for (int i = 0; i < 10_000; i++) {
             t.set(random.nextLong(), 0, i);
         }
+        List<Object> snapshots = new ArrayList<>(); // never closed
         for (int round = 0; round < 20; round++) {
-            t.snapshot(round); // never closed, never kept
+            snapshots.add(t.snapshot(round));
             for (int i = 0; i < 500; i++) {
                 t.set(random.nextLong(), 0, i);
             }
         }
         assertTrue(t.pinnedShards() > 0);
+        Reference.reachabilityFence(snapshots); // the GC must not collect them before the check above
+        snapshots = null;
         for (int attempt = 0; attempt < 50 && t.pinnedShards() > 0; attempt++) {
             System.gc();
         }
