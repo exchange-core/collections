@@ -41,6 +41,56 @@ try (CpuAffinity affinity = CpuAffinity.acquireCore()) {   // or acquireCore(cpu
 - Threads started by a pinned thread inherit its single-CPU mask: start helper threads before pinning, or
   let them pin themselves - e.g. `MigrationService.builder().threadInit(() -> CpuAffinity.acquireCore(5))`.
 
+## Verify the layout at startup
+
+A reservation describes the requested placement, not the effective affinity mask of the worker.
+Have each platform thread take a snapshot **after** it pins itself, and send it to the coordinator
+before starting the processing loop. For example, inside an already-pinned publisher thread:
+
+```java
+import exchange.core2.collections.affinity.ThreadPlacement;
+
+// On the publisher thread (publisherCpu is the intended CPU, not an observed result):
+startupSnapshots.add(ThreadPlacement.capture("publisher", publisherCpu));
+// Wait at the application's startup barrier. Each worker captures its own snapshot.
+```
+
+After all the workers have reported, the coordinator can check the actual placement:
+
+```java
+// startupSnapshots contains exactly one snapshot per worker, with distinct roles.
+ThreadPlacement.Result result = ThreadPlacement.validate(
+        List.copyOf(startupSnapshots),
+        Set.of(ThreadPlacement.Check.DISTINCT_PHYSICAL_CORES,
+                ThreadPlacement.Check.COMMON_LAST_LEVEL_CACHE),
+        Set.of());
+System.out.println(result);
+if (result.status() != ThreadPlacement.Status.CONFIRMED) {
+    throw new IllegalStateException("Startup placement could not be confirmed");
+}
+```
+
+The named checks select distinct physical cores and a common last-level cache (typically L3).
+An intended SMT pair can be specified using `Set.of(new ThreadPlacement.SmtPair("publisher", "worker-1"))`;
+the pair may share a physical core. Distinct logical CPUs are always required, even with no
+optional checks or an SMT exception.
+Each snapshot must show a single effective CPU. Pass `-1` for an unspecified intended CPU, or use
+`capture(int)` to identify the worker by its thread's name. The report identifies each role,
+requested CPU, effective CPU mask, physical core siblings, last-level cache and NUMA node where known.
+When checking a pair, one known physical-core or cache set can place the other worker’s CPU.
+Only when neither snapshot reports that topology is the check `UNAVAILABLE`; a known mismatch
+takes precedence. Two reported cache sets must agree, and overlapping reported core sets
+are treated as a shared core.
+The caller decides how to handle either result. Group checks compare pairs, so a single worker has
+no other worker with which to compare its topology.
+
+On Linux the diagnostic reads the calling platform thread's mask from `/proc/thread-self/status`
+and topology from sysfs. Unlike `ProcessPlacement.cpus()`, it does not read the process's first
+thread; and unlike the reservation API, it does not invent a singleton or node 0 when the topology
+is missing. Other platforms and virtual threads report unknown. This is a snapshot at startup, not
+a guarantee that the affinity remains unchanged. It does not pin threads, reserve cores, or change
+the placement policy; keep both capturing and reporting off the processing path.
+
 ## NUMA
 
 On a machine of several sockets it matters where a thread runs and where its memory is. On two Xeon Gold 6244

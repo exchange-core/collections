@@ -58,6 +58,8 @@ public interface IOrderBook<S extends ISymbolSpecification> extends StateHash {
      * In case of remaining volume (order was not matched completely):
      * IOC - reject it as partially filled.
      * GTC - place as a new limit order into th order book.
+     * An order with a size less than or equal to zero returns
+     * {@link #MATCHING_PLACE_FAILED_WRONG_SIZE} without generating any events.
      * <p>
      * Rejection chain attached in case of error (to simplify risk handling)
      * <p>
@@ -215,6 +217,7 @@ public interface IOrderBook<S extends ISymbolSpecification> extends StateHash {
     short MATCHING_INVALID_ORDER_BOOK_ID = -3005;
     short MATCHING_MOVE_FAILED_PRICE_OVER_RISK_LIMIT = -3041;
     short MATCHING_REDUCE_FAILED_WRONG_SIZE = -3051;
+    short MATCHING_PLACE_FAILED_WRONG_SIZE = -3052;
 
     /*
      * Incoming message offsets

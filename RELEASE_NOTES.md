@@ -13,6 +13,14 @@
   reported as unknown. See [the docs](docs/affinity.md#verify-the-layout-at-startup).
 - `toString()` of `LongSnapshotRecordTable` (`collections`) and `AccountBalances` (`collections-ledger`).
 
+### Fixed
+
+`collections-orderbook`:
+
+- **`OrderBookNaiveImpl.newOrder` accepted zero and negative order sizes.** A size less than or equal to zero now
+  returns `IOrderBook.MATCHING_PLACE_FAILED_WRONG_SIZE` (`-3052`) before dispatching on the order type, with no events
+  and leaving the book unchanged.
+
 ## 0.10.0 (2026-12-31)
 
 Fixes in `LongLongLL2Hashtable` and in the order book, most of them by outside contributors. Published:
