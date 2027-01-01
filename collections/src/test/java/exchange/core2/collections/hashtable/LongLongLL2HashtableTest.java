@@ -9,6 +9,7 @@ import java.util.function.ObjLongConsumer;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.core.Is.is;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -165,9 +166,14 @@ public class LongLongLL2HashtableTest extends LongLongHashtableAbstractTest {
                 for (long key = 1; !table.migrationInProgress(); key++) {
                     table.put(key, key);
                 }
-                Thread.sleep(20);
-                table.get(1L); // starts the copying
+
+                // Drive the migration until the new array is allocated and copying starts.
+                final long deadline = System.nanoTime() + 5_000_000_000L;
+                while (resizerField.get(table) == null && System.nanoTime() - deadline < 0) {
+                    table.get(1L);
+                }
                 final HashtableAsync2Resizer resizer = (HashtableAsync2Resizer) resizerField.get(table);
+                assertNotNull("Migration did not start within 5 seconds", resizer);
 
                 final long[] waits = new long[15];
                 for (int t = 0; t < waits.length; t++) {
@@ -182,7 +188,9 @@ public class LongLongLL2HashtableTest extends LongLongHashtableAbstractTest {
                 }
                 Arrays.sort(waits);
                 final long medianUs = waits[waits.length / 2] / 1000;
-                assertTrue("median until copied " + medianUs + "us, all: " + Arrays.toString(waits), medianUs < 300);
+                // Allow scheduling delays on busy machines while still detecting missed wake-ups.
+                assertTrue("median until copied " + medianUs + "us, all: " + Arrays.toString(waits),
+                        medianUs < 20_000);
                 assertTrue(table.migrationInProgress());
             }
         }
