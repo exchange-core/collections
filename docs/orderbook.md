@@ -59,5 +59,5 @@ only the sum of each level's remaining volume was checked, so a missing index en
 This is a full scan for diagnostics and tests; call it on the book's owning thread between commands.
 
 The validation tests deliberately corrupt each part of the state on both sides of the book. A separate
-test validates after every command in fixed-seed random sequences of GTC, IOC and FOK_BUDGET orders,
-duplicate IDs, cancellations, reductions and moves; failures include the seed and command position.
+test validates after every command in fixed-seed random sequences of GTC, IOC, FOK and FOK_BUDGET
+orders, duplicate IDs, cancellations, reductions and moves; failures include the seed and command position.

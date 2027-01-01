@@ -49,7 +49,8 @@ public class OrderBookNaiveImplRandomizedTest {
                         case 1:
                         case 2:
                             byte type = operation == 0 ? ORDER_TYPE_GTC
-                                    : operation == 1 ? ORDER_TYPE_IOC : ORDER_TYPE_FOK_BUDGET;
+                                    : operation == 1 ? ORDER_TYPE_IOC
+                                    : random.nextBoolean() ? ORDER_TYPE_FOK : ORDER_TYPE_FOK_BUDGET;
                             if (type == ORDER_TYPE_GTC && existing != null) {
                                 duplicateGtcOrders++;
                             }
